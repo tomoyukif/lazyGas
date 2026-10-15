@@ -84,23 +84,31 @@ readLazyGasExploreConfig <- function(work_dir) {
 #' @param llm LLM settings from \code{.ai_config_llm_settings()} (model / base_url /
 #'   timeout). Required when \code{use_llm = TRUE}.
 #' @param overrides Named character vector: column → class (wins over LLM).
-#' @return \code{data.frame} with \code{column}, \code{class}, \code{note}.
+#' @param n_consistency Number of LLM samples for majority vote when
+#'   \code{use_llm = TRUE} (idea 5; default 3). E-series JSON is not multiplied.
+#' @return \code{data.frame} with \code{column}, \code{class}, \code{note},
+#'   plus \code{agreement} / \code{low_confidence} when self-consistency runs.
 #' @export
 classifyAnnColumns <- function(ann,
                                use_llm = FALSE,
                                llm = NULL,
-                               overrides = NULL) {
+                               overrides = NULL,
+                               n_consistency = 3L) {
   if (is.null(ann) || !is.data.frame(ann) || !ncol(ann)) {
     return(data.frame(
       column = character(),
       class = character(),
       note = character(),
+      agreement = numeric(),
+      low_confidence = logical(),
       stringsAsFactors = FALSE
     ))
   }
   cols <- names(ann)
   classes <- rep("free_description", length(cols))
   notes <- rep("use_llm=FALSE default", length(cols))
+  agreement <- rep(1, length(cols))
+  low_confidence <- rep(FALSE, length(cols))
   allowed <- c(
     "free_description", "go", "kegg", "pfam_interpro", "numeric", "other"
   )
@@ -108,8 +116,31 @@ classifyAnnColumns <- function(ann,
     if (is.null(llm) || is.null(llm$model)) {
       llm <- .ai_config_llm_settings()
     }
-    classes <- .e0_llm_classify_columns(cols, llm = llm, allowed = allowed)
-    notes <- rep("llm column-name classify", length(cols))
+    n <- max(1L, as.integer(n_consistency)[1L])
+    sample_mat <- matrix(NA_character_, nrow = n, ncol = length(cols))
+    for (s in seq_len(n)) {
+      sample_mat[s, ] <- .e0_llm_classify_columns(cols, llm = llm, allowed = allowed)
+    }
+    for (j in seq_along(cols)) {
+      votes <- sample_mat[, j]
+      votes <- votes[!is.na(votes) & nzchar(votes)]
+      if (!length(votes)) {
+        classes[j] <- "free_description"
+        agreement[j] <- 0
+        low_confidence[j] <- TRUE
+        notes[j] <- "llm classify empty"
+        next
+      }
+      tab <- sort(table(votes), decreasing = TRUE)
+      classes[j] <- names(tab)[1L]
+      agreement[j] <- as.numeric(tab[1L]) / length(votes)
+      low_confidence[j] <- agreement[j] < 1 || length(tab) > 1L &&
+        as.numeric(tab[1L]) == as.numeric(tab[min(2L, length(tab))])
+      notes[j] <- sprintf(
+        "llm self-consistency N=%d agreement=%.2f",
+        n, agreement[j]
+      )
+    }
   }
   if (!is.null(overrides) && length(overrides)) {
     ov <- as.character(overrides)
@@ -118,6 +149,8 @@ classifyAnnColumns <- function(ann,
       if (cols[i] %in% names(ov)) {
         classes[i] <- ov[[cols[i]]]
         notes[i] <- "user override"
+        agreement[i] <- 1
+        low_confidence[i] <- FALSE
       }
     }
   }
@@ -135,6 +168,8 @@ classifyAnnColumns <- function(ann,
     column = cols,
     class = classes,
     note = notes,
+    agreement = agreement,
+    low_confidence = low_confidence,
     stringsAsFactors = FALSE
   )
 }
