@@ -9,7 +9,8 @@ llmChat(
   model = NULL,
   base_url = NULL,
   json_mode = FALSE,
-  timeout = 120
+  timeout = 120,
+  temperature = NULL
 )
 }
 \arguments{
@@ -22,6 +23,9 @@ llmChat(
 \item{json_mode}{If \code{TRUE}, request JSON-formatted output.}
 
 \item{timeout}{Request timeout in seconds.}
+
+\item{temperature}{Optional sampling temperature (Ollama \code{options}).
+\code{NULL} keeps the server default.}
 }
 \value{
 Assistant message content as a character string.
