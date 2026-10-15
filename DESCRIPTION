@@ -62,6 +62,7 @@ Collate:
     'gene-evidence.R'
     'tenor.R'
     'phenotype-rank.R'
+    'plausibility.R'
     'phenotype-reinterpret.R'
     'phase1-prep.R'
     'explorer-demo.R'

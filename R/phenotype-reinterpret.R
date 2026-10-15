@@ -496,7 +496,7 @@ formatPeakReinterpretation <- function(x,
     return(paste(c(lines, ""), collapse = "\n"))
   }
 
-  # HTML
+  # HTML (idea 6 display: evidence_refs + empty_reason)
   link_gid <- if (exists(".report_link_gene_id_html", mode = "function")) {
     function(gid) .report_link_gene_id_html(gid, evidence_gene_ids)
   } else {
@@ -519,15 +519,41 @@ formatPeakReinterpretation <- function(x,
       z
     }
   }
+  fmt_refs <- function(refs) {
+    r <- as.character(refs)[1L]
+    if (is.na(r) || !nzchar(r)) {
+      return("")
+    }
+    parts <- strsplit(r, ";", fixed = TRUE)[[1L]]
+    parts <- parts[nzchar(parts)]
+    if (!length(parts)) {
+      return("")
+    }
+    paste(
+      vapply(parts, function(p) {
+        href <- if (startsWith(p, "#")) p else paste0("#", p)
+        label <- sub("^#", "", href)
+        paste0("<a href=\"", esc(href), "\">", esc(label), "</a>")
+      }, character(1L)),
+      collapse = "; "
+    )
+  }
   rows <- character()
   for (i in seq_len(nrow(ch))) {
     gid <- ch$Gene_ID[i]
     detail <- ch$reason_detail[i] %||% ch$reason_code[i]
+    empty_r <- if ("empty_reason" %in% names(ch)) ch$empty_reason[i] else NA_character_
+    refs <- if ("evidence_refs" %in% names(ch)) ch$evidence_refs[i] else NA_character_
+    slot_note <- if (!is.na(empty_r) && nzchar(as.character(empty_r))) {
+      paste0("<em class=\"lazygas-empty-reason\">", esc(empty_r), "</em>")
+    } else {
+      fmt_refs(refs)
+    }
     rows <- c(
       rows,
       paste0(
         "<tr><td>", esc(ch$view[i]), "</td><td>", link_gid(gid),
-        "</td><td>", esc(detail), "</td></tr>"
+        "</td><td>", esc(detail), "</td><td>", slot_note, "</td></tr>"
       )
     )
   }
@@ -542,10 +568,39 @@ formatPeakReinterpretation <- function(x,
   }
   paste0(
     "<table class=\"lazygas-hypothesis-cards\">\n",
-    "<thead><tr><th>view</th><th>Gene_ID</th><th>reason</th></tr></thead>\n",
+    "<thead><tr><th>view</th><th>Gene_ID</th><th>reason</th>",
+    "<th>evidence / empty</th></tr></thead>\n",
     "<tbody>\n", paste(rows, collapse = "\n"), "\n</tbody>\n</table>\n",
     cf_html
   )
+}
+
+#' Fraction of champion slots with evidence_refs or empty_reason (M6)
+#' @param x A \code{PeakReinterpretation}.
+#' @return Numeric in \[0, 1\], or NA if no champions.
+#' @export
+hypothesisCardEvidenceCoverage <- function(x) {
+  if (!inherits(x, "PeakReinterpretation")) {
+    stop("'x' must be a PeakReinterpretation.", call. = FALSE)
+  }
+  n_ok <- 0L
+  n_all <- 0L
+  for (pk in x$peaks) {
+    ch <- pk$champions
+    if (is.null(ch) || !nrow(ch)) {
+      next
+    }
+    n_all <- n_all + nrow(ch)
+    has_ref <- "evidence_refs" %in% names(ch) &
+      !is.na(ch$evidence_refs) & nzchar(as.character(ch$evidence_refs))
+    has_empty <- "empty_reason" %in% names(ch) &
+      !is.na(ch$empty_reason) & nzchar(as.character(ch$empty_reason))
+    n_ok <- n_ok + sum(has_ref | has_empty, na.rm = TRUE)
+  }
+  if (n_all < 1L) {
+    return(NA_real_)
+  }
+  as.numeric(n_ok) / as.numeric(n_all)
 }
 
 #' @export
@@ -664,13 +719,83 @@ print.PeakReinterpretation <- function(x, ...) {
   d <= lim
 }
 
-.pick_champion <- function(df, view, rules) {
-  empty <- data.frame(
+#' Evidence anchor id for a Gene_ID (matches report Evidence section)
+#' @keywords internal
+.reinterpret_evidence_anchor <- function(gene_id) {
+  gid <- as.character(gene_id)[1L]
+  if (is.na(gid) || !nzchar(gid)) {
+    return(NA_character_)
+  }
+  paste0("evidence-gene-", gsub("[^A-Za-z0-9_-]", "_", gid))
+}
+
+#' View -> supporting evidence source tags (display contract, idea 6)
+#' @keywords internal
+.reinterpret_view_evidence_sources <- function(view) {
+  v <- as.character(view)[1L]
+  if (identical(v, "proximity")) {
+    return(c("gwas"))
+  }
+  if (identical(v, "function")) {
+    return(c("annotation", "keywords"))
+  }
+  if (identical(v, "impact")) {
+    return(c("snpeff"))
+  }
+  if (identical(v, "expression")) {
+    return(c("expression"))
+  }
+  if (identical(v, "composite")) {
+    return(c("gwas", "snpeff", "annotation"))
+  }
+  character()
+}
+
+.reinterpret_champion_row <- function(view,
+                                      gene_id,
+                                      reason_code,
+                                      reason_detail,
+                                      empty_reason = NA_character_) {
+  gid <- if (is.null(gene_id) || length(gene_id) < 1L || is.na(gene_id) ||
+             !nzchar(as.character(gene_id)[1L])) {
+    NA_character_
+  } else {
+    as.character(gene_id)[1L]
+  }
+  empty <- is.na(gid)
+  refs <- if (empty) {
+    NA_character_
+  } else {
+    anchor <- .reinterpret_evidence_anchor(gid)
+    srcs <- .reinterpret_view_evidence_sources(view)
+    if (length(srcs)) {
+      paste(c(anchor, paste0(anchor, "-", srcs)), collapse = ";")
+    } else {
+      anchor
+    }
+  }
+  data.frame(
     view = view,
-    Gene_ID = NA_character_,
+    Gene_ID = gid,
+    reason_code = reason_code,
+    reason_detail = as.character(reason_detail)[1L],
+    evidence_refs = refs,
+    empty_reason = if (empty) {
+      as.character(empty_reason %||% reason_detail)[1L]
+    } else {
+      NA_character_
+    },
+    stringsAsFactors = FALSE
+  )
+}
+
+.pick_champion <- function(df, view, rules) {
+  empty <- .reinterpret_champion_row(
+    view = view,
+    gene_id = NA_character_,
     reason_code = "no_eligible",
     reason_detail = .reinterpret_empty_detail(view),
-    stringsAsFactors = FALSE
+    empty_reason = .reinterpret_empty_detail(view)
   )
   if (is.null(df) || !nrow(df)) {
     return(empty)
@@ -682,11 +807,13 @@ print.PeakReinterpretation <- function(x, ...) {
     ok <- df$score_annotation >= thr
     cand <- df[ok, , drop = FALSE]
     if (!nrow(cand)) {
-      empty$reason_detail <- sprintf(
+      detail <- sprintf(
         "no function hypothesis (score_annotation < %.2f)",
         thr
       )
-      return(empty)
+      return(.reinterpret_champion_row(
+        view, NA_character_, "no_eligible", detail, empty_reason = detail
+      ))
     }
     o <- order(
       -cand$score_annotation,
@@ -696,12 +823,11 @@ print.PeakReinterpretation <- function(x, ...) {
       na.last = TRUE
     )
     win <- cand[o[1L], , drop = FALSE]
-    return(data.frame(
-      view = view,
-      Gene_ID = as.character(win$Gene_ID[1L]),
-      reason_code = "max_score_annotation",
-      reason_detail = sprintf("score_annotation=%.3f", win$score_annotation[1L]),
-      stringsAsFactors = FALSE
+    return(.reinterpret_champion_row(
+      view,
+      win$Gene_ID[1L],
+      "max_score_annotation",
+      sprintf("score_annotation=%.3f", win$score_annotation[1L])
     ))
   }
 
@@ -714,12 +840,11 @@ print.PeakReinterpretation <- function(x, ...) {
       na.last = TRUE
     )
     win <- df[o[1L], , drop = FALSE]
-    return(data.frame(
-      view = view,
-      Gene_ID = as.character(win$Gene_ID[1L]),
-      reason_code = "min_abs_dist",
-      reason_detail = sprintf("|dist|=%s", format(abs(win$dist2peak[1L]), scientific = FALSE)),
-      stringsAsFactors = FALSE
+    return(.reinterpret_champion_row(
+      view,
+      win$Gene_ID[1L],
+      "min_abs_dist",
+      sprintf("|dist|=%s", format(abs(win$dist2peak[1L]), scientific = FALSE))
     ))
   }
 
@@ -727,8 +852,10 @@ print.PeakReinterpretation <- function(x, ...) {
     hi <- df[df$HIGH > 0, , drop = FALSE]
     pool <- if (nrow(hi)) hi else df[df$MODERATE > 0, , drop = FALSE]
     if (!nrow(pool)) {
-      empty$reason_detail <- "no HIGH/MODERATE variants"
-      return(empty)
+      detail <- "no HIGH/MODERATE variants"
+      return(.reinterpret_champion_row(
+        view, NA_character_, "no_eligible", detail, empty_reason = detail
+      ))
     }
     o <- order(
       -pool$HIGH,
@@ -739,20 +866,21 @@ print.PeakReinterpretation <- function(x, ...) {
       na.last = TRUE
     )
     win <- pool[o[1L], , drop = FALSE]
-    return(data.frame(
-      view = view,
-      Gene_ID = as.character(win$Gene_ID[1L]),
-      reason_code = if (win$HIGH[1L] > 0) "max_high_then_prox" else "max_moderate_then_prox",
-      reason_detail = sprintf("HIGH=%s; MODERATE=%s", win$HIGH[1L], win$MODERATE[1L]),
-      stringsAsFactors = FALSE
+    return(.reinterpret_champion_row(
+      view,
+      win$Gene_ID[1L],
+      if (win$HIGH[1L] > 0) "max_high_then_prox" else "max_moderate_then_prox",
+      sprintf("HIGH=%s; MODERATE=%s", win$HIGH[1L], win$MODERATE[1L])
     ))
   }
 
   if (identical(view, "expression")) {
     pool <- df[df$score_expression > 0, , drop = FALSE]
     if (!nrow(pool)) {
-      empty$reason_detail <- "no positive expression score"
-      return(empty)
+      detail <- "no positive expression score"
+      return(.reinterpret_champion_row(
+        view, NA_character_, "no_eligible", detail, empty_reason = detail
+      ))
     }
     o <- order(
       -pool$score_expression,
@@ -761,24 +889,22 @@ print.PeakReinterpretation <- function(x, ...) {
       na.last = TRUE
     )
     win <- pool[o[1L], , drop = FALSE]
-    return(data.frame(
-      view = view,
-      Gene_ID = as.character(win$Gene_ID[1L]),
-      reason_code = "max_expr",
-      reason_detail = sprintf("score_expression=%.3f", win$score_expression[1L]),
-      stringsAsFactors = FALSE
+    return(.reinterpret_champion_row(
+      view,
+      win$Gene_ID[1L],
+      "max_expr",
+      sprintf("score_expression=%.3f", win$score_expression[1L])
     ))
   }
 
   if (identical(view, "composite")) {
     o <- order(-df$composite_score, df$Gene_ID, na.last = TRUE)
     win <- df[o[1L], , drop = FALSE]
-    return(data.frame(
-      view = view,
-      Gene_ID = as.character(win$Gene_ID[1L]),
-      reason_code = "max_composite",
-      reason_detail = sprintf("composite_score=%.3f", win$composite_score[1L]),
-      stringsAsFactors = FALSE
+    return(.reinterpret_champion_row(
+      view,
+      win$Gene_ID[1L],
+      "max_composite",
+      sprintf("composite_score=%.3f", win$composite_score[1L])
     ))
   }
 

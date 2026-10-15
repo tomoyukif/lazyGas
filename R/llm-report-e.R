@@ -1781,31 +1781,41 @@
 }
 
 #' Integrated free-form assessment grounded on E1–E8
+#'
+#' Plausibility label is code-assigned (idea 9); LLM must echo
+#' \code{payload$plausibility_label} and must not choose another label.
 #' @keywords internal
 .e10_prompts <- function(payload) {
+  label <- as.character(
+    payload$plausibility_label %||% "insufficient_evidence"
+  )[1L]
+  if (!label %in% .plausibility_labels) {
+    label <- "insufficient_evidence"
+  }
   qual <- list(
     Gene_ID = payload$Gene_ID,
     Name = payload$Name %||% "",
     trait_text = payload$trait_text %||% "",
     summary = payload$summary %||% "",
     prose = payload$prose %||% list(),
-    coded = .e_coded_qualitative(payload$coded)
+    coded = .e_coded_qualitative(payload$coded),
+    plausibility_label = label
   )
   sys <- paste(
     "You are a plant genetics analyst. Using ONLY the provided brief summary,",
     "prior source prose, and coded category labels for one gene, write a free",
     "but careful interpretation of whether this gene looks related to the",
-    "trait and whether it is a plausible causal / prioritization candidate.",
-    "Integrate: keyword/function fit, expression specificity and profile",
+    "trait. Integrate: keyword/function fit, expression specificity and profile",
     "(name high-expression tissues when provided),",
     "domain/structure evidence, and variant-effect impact when present.",
     "Base every claim on the supplied summary/prose/labels; do not invent",
     "pathways, orthologs, phenotypes, or numbers absent from the payload.",
     "A credible set does NOT prove the causal SNP or gene — say so when",
     "resolution is weak or mapping is multi-gene.",
-    "End with exactly one line: Plausibility: <label>",
-    "where <label> is one of: strong_candidate, plausible, weak,",
-    "insufficient_evidence.",
+    "The Plausibility label is ALREADY DECIDED by code as",
+    paste0("'", label, "'."),
+    "You MUST end with exactly one line: Plausibility:", label,
+    "Do not choose a different label.",
     .e_no_digits_prose_rule(),
     "Return JSON only: {\"interpretation\": \"...\"}."
   )
@@ -1813,7 +1823,7 @@
     "Payload JSON:\n",
     jsonlite::toJSON(qual, auto_unbox = TRUE, null = "null"),
     "\nWrite an integrated interpretation (several sentences OK);",
-    " finish with Plausibility: <label>;",
+    " finish with Plausibility: ", label, ";",
     " use category words only — no invented quantities."
   )
   list(system = sys, user = user, return_key = "interpretation")
@@ -2126,7 +2136,7 @@
   )
   results$summary <- res8
 
-  # E10 — free interpretation grounded on brief summary + prior prose
+  # E10 — free interpretation; Plausibility label from code (idea 9)
   p10 <- .e10_build_payload(
     gene_id = gene_id,
     name = name,
@@ -2135,11 +2145,34 @@
     summary_text = res8$text,
     coded = coded
   )
-  res10 <- .e_call_source(
-    "interpretation", gene_id, p10,
-    .e10_prompts(p10)$system, .e10_prompts(p10)$user, "interpretation",
-    use_llm, llm
+  p10$plausibility_label <- assignPlausibilityLabel(
+    row = cand_row,
+    active_sources = cfg$active_sources %||% NULL,
+    cfg = cfg$plausibility %||% loadPlausibilityConfig()
   )
+  p10$plausibility_meta <- .plausibility_run_meta(
+    cfg$plausibility %||% loadPlausibilityConfig()
+  )
+  if (isTRUE(use_llm)) {
+    res10 <- .e_call_source(
+      "interpretation", gene_id, p10,
+      .e10_prompts(p10)$system, .e10_prompts(p10)$user, "interpretation",
+      use_llm, llm
+    )
+  } else {
+    res10 <- list(
+      gene_id = gene_id,
+      source = "interpretation",
+      ok = TRUE,
+      skipped = FALSE,
+      text = paste0(
+        "(LLM disabled) Coded Plausibility: ", p10$plausibility_label
+      ),
+      error = NULL
+    )
+  }
+  res10$plausibility_label <- p10$plausibility_label
+  res10$plausibility_meta <- p10$plausibility_meta
   results$interpretation <- res10
 
   # E9 — coded only (no E1–E8 prose)

@@ -685,6 +685,32 @@ llm_report <- function(object,
         "llm_report: SnpEff peak-block markers for peak ", pid, ": ",
         nrow(snpeff_peak), " annotation row(s)"
       )
+      # Merge ranking scores onto simple rows for code Plausibility (idea 9)
+      if (nrow(simple) && !is.null(rank_peak) && nrow(rank_peak) &&
+          "Gene_ID" %in% names(rank_peak)) {
+        score_cols <- intersect(
+          c(
+            "score_snpeff", "score_gwas_dist", "score_gwas_peak", "score_gwas",
+            "score_annotation", "score_expression", "score_finemap",
+            "composite_score", "rank_within_peak", "dist2peak"
+          ),
+          names(rank_peak)
+        )
+        if (length(score_cols)) {
+          rk <- rank_peak[, c("Gene_ID", score_cols), drop = FALSE]
+          rk <- rk[!duplicated(as.character(rk$Gene_ID)), , drop = FALSE]
+          simple <- merge(
+            simple,
+            rk,
+            by = "Gene_ID",
+            all.x = TRUE,
+            suffixes = c("", "_rank")
+          )
+        }
+      }
+      e_cfg_run <- e_cfg
+      e_cfg_run$active_sources <- sources
+      e_cfg_run$plausibility <- loadPlausibilityConfig()
       e_run <- .report_e_run_peak(
         work_dir = work_dir,
         mapping_mode = e_cfg$mapping_mode,
@@ -703,7 +729,7 @@ llm_report <- function(object,
         llm = llm,
         resolution = resolution,
         top_n = e_top,
-        cfg = e_cfg,
+        cfg = e_cfg_run,
         gff_windows = e_gff_tables$windows,
         protein_map = e_gff_tables$protein_map
       )
@@ -848,7 +874,16 @@ llm_report <- function(object,
           "non-numeric overclaims are not checked."
         ),
         created_at = stamp,
-        config = e_cfg
+        config = e_cfg,
+        plausibility = .plausibility_run_meta(),
+        hypothesis_card_evidence_coverage = if (
+          !is.null(reinterpret_obj) && inherits(reinterpret_obj, "PeakReinterpretation")
+        ) {
+          hypothesisCardEvidenceCoverage(reinterpret_obj)
+        } else {
+          NA_real_
+        },
+        active_sources = as.list(sources)
       )
     )
   }

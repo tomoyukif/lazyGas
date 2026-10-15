@@ -1,0 +1,14 @@
+# Code-driven Plausibility labels (idea 9). Version is recorded in run_metadata.
+version: "1"
+# Labels: insufficient_evidence | weak | plausible | strong_candidate
+thresholds:
+  near_gwas_dist: 0.7
+  strong_gwas_peak: 0.7
+  top_rank_within_peak: 5
+  annotation_mid: 0.5
+  channel_eps: 1.0e-8
+# Active ranking channels used for insufficient_evidence when sources unknown
+default_active_channels:
+  - snpeff
+  - gwas_dist
+  - gwas_peak
