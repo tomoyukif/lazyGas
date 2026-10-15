@@ -561,6 +561,8 @@ llm_report <- function(object,
     }
   }
   e_b5_all <- list()
+  e_agentic_genes <- list()
+  e_ann_column_meta <- NULL
   sections <- character()
   e_gff_tables <- NULL
   if (use_e_path) {
@@ -749,6 +751,9 @@ llm_report <- function(object,
       if (length(e_run$b5_failures)) {
         e_b5_all <- c(e_b5_all, e_run$b5_failures)
       }
+      # Phase D metadata: span grounding (M1), GO/KEGG narrative (M14), M3/M13
+      e_agentic_genes <- c(e_agentic_genes, unname(e_run$agentic %||% list()))
+      e_ann_column_meta <- e_run$ann_column_meta %||% e_ann_column_meta
     }
     sections <- c(
       sections,
@@ -894,6 +899,15 @@ llm_report <- function(object,
         } else {
           NA_real_
         },
+        span_grounding = .span_grounding_aggregate(
+          lapply(e_agentic_genes, function(a) a$span)
+        ),
+        go_kegg_enrichment = .go_kegg_enrichment_aggregate(
+          go_metas = lapply(e_agentic_genes, function(a) a$go),
+          kegg_metas = lapply(e_agentic_genes, function(a) a$kegg),
+          hops = e_cfg$go_ancestor_hops %||% .GO_ANCESTOR_HOPS_DEFAULT
+        ),
+        ann_column_classify = e_ann_column_meta %||% list(self_consistency = "not_run"),
         claim_keys_version = loadClaimKeyVocab()$version,
         active_sources = as.list(sources)
       )

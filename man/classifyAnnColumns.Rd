@@ -4,7 +4,15 @@
 \alias{classifyAnnColumns}
 \title{Classify annotation columns for E1/E5–E7}
 \usage{
-classifyAnnColumns(ann, use_llm = FALSE, llm = NULL, overrides = NULL)
+classifyAnnColumns(
+  ann,
+  use_llm = FALSE,
+  llm = NULL,
+  overrides = NULL,
+  n_consistency = 3L,
+  temperature = 0.5,
+  min_agreement = 2/3
+)
 }
 \arguments{
 \item{ann}{Annotation \code{data.frame}.}
@@ -16,9 +24,23 @@ If \code{TRUE}, Gemma classifies from column names only (no cell examples).}
 timeout). Required when \code{use_llm = TRUE}.}
 
 \item{overrides}{Named character vector: column → class (wins over LLM).}
+
+\item{n_consistency}{Number of LLM samples for majority vote when
+\code{use_llm = TRUE} (idea 5; default 3). Only this column-name
+classification is repeated; E-series JSON generation is never multiplied.}
+
+\item{temperature}{Sampling temperature for the vote samples (passed to
+\code{llmChat} when supported). Ignored when \code{n_consistency = 1}.}
+
+\item{min_agreement}{Columns whose winning vote share is below this value
+are flagged \code{low_confidence} (default 2/3, i.e. no strict majority
+at N = 3).}
 }
 \value{
-\code{data.frame} with \code{column}, \code{class}, \code{note}.
+\code{data.frame} with \code{column}, \code{class}, \code{note},
+plus \code{agreement} (winning vote share), \code{low_confidence} and
+\code{votes} (\code{class:count|...}); agreement is \code{NA} when no LLM
+vote ran. See \code{.ann_column_map_meta()} for M3/M13 run metadata.
 }
 \description{
 Classify annotation columns for E1/E5–E7

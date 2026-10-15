@@ -506,9 +506,9 @@
                               trait_text = NULL,
                               free_text = character(),
                               keyword_details = NULL) {
-  # Idea 1: record candidate spans for grounding (M1)
+  # Idea 1: candidate spans are recorded even when use_llm = FALSE (M1)
   spans <- splitEvidenceSpans(free_text)
-  sentences <- .e_split_sentences(free_text)
+  span_ids <- .span_ids(spans)
   matched <- as.character(keyword_details$matched_keywords %||% character())
   syn <- keyword_details$matched_synonym %||% list()
   rel <- keyword_details$matched_related %||% list()
@@ -522,16 +522,15 @@
     ctx
   ))
   phrases <- phrases[nzchar(phrases)]
-  hit_sent <- character()
-  if (length(sentences) && length(phrases)) {
-    for (s in sentences) {
-      sl <- tolower(s)
+  hit_idx <- integer()
+  if (length(spans) && length(phrases)) {
+    for (k in seq_along(spans)) {
+      sl <- tolower(spans[k])
       if (any(vapply(phrases, function(p) grepl(tolower(p), sl, fixed = TRUE), logical(1L)))) {
-        hit_sent <- c(hit_sent, s)
+        hit_idx <- c(hit_idx, k)
       }
     }
   }
-  grounded <- groundClaimsToSpans(unique(hit_sent), spans)
   payload <- list(
     trait_text = trait_text %||% "",
     Gene_ID = gene_id,
@@ -541,13 +540,14 @@
     matched_related = rel,
     unmatched = unmatched,
     matched_context = ctx,
-    candidate_spans = spans,
-    matched_sentences = grounded$kept,
-    discarded_ungrounded_sentences = grounded$discarded,
-    span_hit_rate = grounded$span_hit_rate,
-    span_zero_hit = isTRUE(grounded$zero_hit)
+    span_candidates = lapply(seq_along(spans), function(k) {
+      list(span_id = span_ids[k], text = spans[k])
+    }),
+    matched_span_ids = span_ids[hit_idx],
+    matched_sentences = spans[hit_idx],
+    n_spans = length(spans),
+    span_status = if (length(spans)) "candidates_recorded" else "no_span"
   )
-  # drop empty arrays optionally kept for simplicity
   payload
 }
 
@@ -556,9 +556,13 @@
   sys <- paste(
     "You write concise English keyword/annotation evidence for one gene.",
     "linked/matched = direct hits; matched_related = indirect lexical links only.",
-    "Use matched_sentences only; do not invent biology.",
+    "Use span_candidates (matched_span_ids first) only; do not invent biology.",
+    "Also return claims: each claim MUST quote a verbatim substring of one",
+    "span_candidates text and give that span_id.",
+    "If no span supports a keyword claim, return \"claims\": [].",
     .e_no_digits_prose_rule(),
-    "Return JSON only: {\"keywords\": \"...\"}."
+    "Return JSON only: {\"keywords\": \"...\", \"claims\": [{\"span_id\": \"S1\",",
+    "\"quote\": \"...\", \"claim\": \"...\"}]}."
   )
   user <- paste0(
     "Payload JSON:\n",
@@ -566,6 +570,86 @@
     "\nWrite keywords prose; echo label digits only — no invented quantities."
   )
   list(system = sys, user = user, return_key = "keywords")
+}
+
+#' Apply span grounding to the E1 result (no extra LLM call)
+#'
+#' When the LLM returned structured claims, discard claims whose quote is not
+#' in a candidate span. If any were discarded, the keyword prose is rebuilt in
+#' code from the kept claims; zero kept claims (or no span) is marked ungrounded.
+#' Records \code{grounding}, \code{claims}, \code{claims_discarded} on the result.
+#' @keywords internal
+.e1_apply_span_grounding <- function(res, payload, use_llm = FALSE) {
+  if (is.null(res) || is.null(payload)) {
+    return(list(result = res, meta = NULL))
+  }
+  gid <- as.character(payload$Gene_ID %||% res$gene_id %||% "")[1L]
+  spans <- vapply(
+    payload$span_candidates %||% list(),
+    function(x) as.character(x$text)[1L], character(1L)
+  )
+  n_spans <- length(spans)
+  mark <- function(res, status, ground = NULL, text_source = NULL) {
+    res$grounding <- c(
+      list(status = status, n_spans = n_spans),
+      if (!is.null(ground)) list(
+        n_claims = ground$n_claims, n_kept = ground$n_kept,
+        n_discarded = ground$n_discarded, span_match_rate = ground$span_match_rate
+      ),
+      list(text_source = text_source)
+    )
+    res
+  }
+  if (!isTRUE(use_llm) || !isTRUE(res$ok)) {
+    # no claims to check: candidates only (llm disabled / template fallback)
+    st <- if (!n_spans) "no_span" else if (isTRUE(use_llm)) "template_fallback" else "llm_disabled"
+    res <- mark(res, st, text_source = "template")
+    return(list(result = res, meta = .span_gene_meta(st, n_spans)))
+  }
+  claims <- .span_parse_claims(res$raw)
+  if (is.null(claims)) {
+    # model ignored the claims schema: keep prose, flag as not evaluable
+    res <- mark(res, "claims_missing", text_source = "llm_prose")
+    return(list(result = res, meta = .span_gene_meta("claims_missing", n_spans)))
+  }
+  g <- .span_ground_claims(
+    claims, spans, allow_numbers = .e_collect_allowed_numbers(payload)
+  )
+  res$claims <- g$kept
+  res$claims_discarded <- g$discarded
+  if (identical(g$status, "grounded")) {
+    res <- mark(res, g$status, g, "llm_prose")
+  } else if (identical(g$status, "partial")) {
+    res$text <- .span_claims_text(g$kept)
+    res <- mark(res, g$status, g, "kept_claims")
+  } else {
+    # no_span / no_claims / ungrounded -> explicit ungrounded evidence
+    res$text <- .span_ungrounded_text(gid, g$status)
+    res <- mark(res, if (identical(g$status, "no_claims")) "ungrounded" else g$status,
+                g, "ungrounded_template")
+  }
+  list(result = res, meta = .span_gene_meta(res$grounding$status, n_spans, g))
+}
+
+#' HTML note for ungrounded / partially grounded E1 evidence
+#' @keywords internal
+.e1_grounding_note_html <- function(grounding) {
+  st <- as.character(grounding$status %||% "")[1L]
+  if (st %in% c("ungrounded", "no_span")) {
+    return(paste0(
+      "<p><em>", .report_escape_html("Ungrounded: no matching span in the annotation text."),
+      "</em></p>\n"
+    ))
+  }
+  if (identical(st, "partial")) {
+    return(paste0(
+      "<p><em>", .report_escape_html(sprintf(
+        "Partially grounded: %s claim(s) without a matching span were discarded.",
+        grounding$n_discarded %||% "?"
+      )), "</em></p>\n"
+    ))
+  }
+  ""
 }
 
 # ---- E2 ----
@@ -1532,7 +1616,10 @@
                               go_cols = character(),
                               cache_dir = NULL,
                               obo_path = NULL,
-                              download = TRUE) {
+                              download = TRUE,
+                              trait_text = NULL,
+                              hops = .GO_ANCESTOR_HOPS_DEFAULT,
+                              generic_ids = NULL) {
   tokens <- character()
   if (!is.null(ann_row) && length(go_cols)) {
     for (cn in go_cols) {
@@ -1550,13 +1637,41 @@
   if (!length(terms)) {
     return(NULL)
   }
-  list(Gene_ID = gene_id, Name = name %||% "", terms = terms)
+  payload <- list(Gene_ID = gene_id, Name = name %||% "", terms = terms)
+  # Idea 8: narrative enrichment only (never composite_score)
+  go_tok <- tokens[grepl("^GO[:_0-9]", tokens, ignore.case = TRUE)]
+  go_ids <- unique(.normalize_go_id(go_tok))
+  enr <- .go_enrich_narrative(
+    go_ids = go_ids,
+    term_names = terms,
+    trait_text = trait_text,
+    cache_dir = cache_dir,
+    obo_path = obo_path,
+    hops = hops,
+    generic_ids = generic_ids
+  )
+  if (length(go_ids)) {
+    payload$go_ids <- go_ids # kept as-is even when expansion is skipped
+  }
+  if (length(enr$ancestor_terms)) {
+    payload$ancestor_terms <- enr$ancestor_terms
+  }
+  if (!is.na(enr$trait_overlap$score_direct)) {
+    payload$trait_overlap <- enr$trait_overlap
+  }
+  # Metadata only: callers strip this before the LLM call (M14)
+  payload$enrichment_meta <- enr$meta
+  payload
 }
 
 #' @keywords internal
 .e5_prompts <- function(payload) {
+  payload$enrichment_meta <- NULL
   sys <- paste(
     "You summarize GO terms for one gene. Use only provided term names/IDs.",
+    "ancestor_terms are broader parent categories (context only): never say",
+    "the gene is annotated to them. trait_overlap is a code-computed",
+    "lexical overlap with the trait (use its band words; do not rank genes).",
     .e_no_digits_prose_rule(),
     "Return JSON only: {\"go\": \"...\"}."
   )
@@ -1574,7 +1689,8 @@
                               ann_row = NULL,
                               kegg_cols = character(),
                               cache_dir = NULL,
-                              download = TRUE) {
+                              download = TRUE,
+                              trait_text = NULL) {
   tokens <- character()
   if (!is.null(ann_row) && length(kegg_cols)) {
     for (cn in kegg_cols) {
@@ -1591,14 +1707,39 @@
   if (!length(entries)) {
     return(NULL)
   }
-  list(Gene_ID = gene_id, Name = name %||% "", entries = entries)
+  payload <- list(Gene_ID = gene_id, Name = name %||% "", entries = entries)
+  # Idea 8: narrative enrichment only (never composite_score)
+  kegg_ids <- character()
+  for (tok in tokens) {
+    cl <- .e6_classify_token(tok)
+    if (!is.null(cl) && !is.null(cl$id)) {
+      kegg_ids <- c(kegg_ids, cl$id)
+    }
+  }
+  kegg_ids <- unique(kegg_ids)
+  enr <- .kegg_enrich_narrative(
+    entry_names = vapply(entries, function(e) as.character(e$name)[1L], character(1L)),
+    kegg_ids = kegg_ids,
+    trait_text = trait_text
+  )
+  if (length(kegg_ids)) {
+    payload$kegg_ids <- kegg_ids
+  }
+  if (!is.na(enr$trait_overlap$score_direct)) {
+    payload$trait_overlap <- enr$trait_overlap
+  }
+  payload$enrichment_meta <- enr$meta
+  payload
 }
 
 #' @keywords internal
 .e6_prompts <- function(payload) {
+  payload$enrichment_meta <- NULL
   sys <- paste(
     "You summarize KEGG pathway/KO/EC annotations for one gene.",
     "Use only provided entry names/IDs.",
+    "trait_overlap is a code-computed lexical overlap with the trait",
+    "(use its band words; do not rank genes).",
     .e_no_digits_prose_rule(),
     "Return JSON only: {\"kegg\": \"...\"}."
   )
@@ -2043,6 +2184,12 @@
     keyword_details = keyword_details
   )
   call_ok("keywords", p1, .e1_prompts(p1))
+  # Idea 1: discard claims without an original-text span (no extra LLM call)
+  g1 <- .e1_apply_span_grounding(results$keywords, p1, use_llm = use_llm)
+  results$keywords <- g1$result
+  if (!is.null(g1$result$text) && !is.null(prose$keywords)) {
+    prose$keywords <- g1$result$text
+  }
 
   # E2
   snp_g <- NULL
@@ -2086,21 +2233,36 @@
   }
 
   # E5–E7 (skip empty)
+  # Idea 8: ancestors / trait overlap feed E5/E6 prose only (not composite_score)
   p5 <- .e5_build_payload(
     gene_id, name, ann_row, go_cols,
     cache_dir = id_cache,
     obo_path = cfg$go_obo_path %||% NULL,
-    download = id_dl
+    download = id_dl,
+    trait_text = trait_text,
+    hops = cfg$go_ancestor_hops %||% .GO_ANCESTOR_HOPS_DEFAULT,
+    generic_ids = cfg$go_generic_ids %||% NULL
   )
-  if (!is.null(p5)) call_ok("go", p5, .e5_prompts(p5)) else {
+  go_meta <- .go_kegg_meta_skipped("go")
+  if (!is.null(p5)) {
+    go_meta <- p5$enrichment_meta %||% go_meta
+    p5$enrichment_meta <- NULL
+    call_ok("go", p5, .e5_prompts(p5))
+  } else {
     results$go <- list(skipped = TRUE, text = NULL, source = "go")
   }
   p6 <- .e6_build_payload(
     gene_id, name, ann_row, kegg_cols,
     cache_dir = id_cache,
-    download = id_dl
+    download = id_dl,
+    trait_text = trait_text
   )
-  if (!is.null(p6)) call_ok("kegg", p6, .e6_prompts(p6)) else {
+  kegg_meta <- .go_kegg_meta_skipped("kegg")
+  if (!is.null(p6)) {
+    kegg_meta <- p6$enrichment_meta %||% kegg_meta
+    p6$enrichment_meta <- NULL
+    call_ok("kegg", p6, .e6_prompts(p6))
+  } else {
     results$kegg <- list(skipped = TRUE, text = NULL, source = "kegg")
   }
   p7 <- .e7_build_payload(
@@ -2217,10 +2379,15 @@
   )
   results$validity <- res9
 
-  list(results = results, prose = prose, coded = coded, payloads = list(
-    e1 = p1, e2 = p2, e3 = p3, e4 = p4, e5 = p5, e6 = p6, e7 = p7,
-    e8 = p8, e10 = p10, e9 = p9
-  ))
+  list(
+    results = results, prose = prose, coded = coded,
+    payloads = list(
+      e1 = p1, e2 = p2, e3 = p3, e4 = p4, e5 = p5, e6 = p6, e7 = p7,
+      e8 = p8, e10 = p10, e9 = p9
+    ),
+    # Run-metadata inputs (M1 span grounding, M14 GO/KEGG narrative enrichment)
+    agentic = list(span = g1$meta, go = go_meta, kegg = kegg_meta)
+  )
 }
 
 #' Orchestrate E for one peak
@@ -2332,7 +2499,9 @@
     b5_failures = b5_failures,
     claim_table = claim_table,
     claim_vocab_version = claim_vocab$version,
-    claim_coverage = claimTriangulationCoverage(claim_table)
+    claim_coverage = claimTriangulationCoverage(claim_table),
+    ann_column_meta = .ann_column_map_meta(ann_map),
+    agentic = lapply(gene_results, function(gr) gr$agentic)
   )
 }
 
@@ -2472,6 +2641,7 @@
         next
       }
       lab <- unname(label_map[src]) %||% src
+      ground_note <- .e1_grounding_note_html(res$grounding)
       body <- if (isTRUE(res$needs_review)) {
         .eqg_mark_needs_review_html(res$text, res$review_reasons %||% list())
       } else {
@@ -2481,7 +2651,8 @@
         blocks,
         paste0(
           "<h5>", .report_escape_html(lab), "</h5>\n",
-          body
+          body,
+          ground_note
         )
       )
     }

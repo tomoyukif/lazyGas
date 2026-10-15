@@ -32,7 +32,9 @@ writeLazyGasExploreConfig <- function(work_dir,
       # Yanai tau / relative height.
       matrix_scale = "abundance",
       # NULL = auto (axes with any non-NA coarse label in sample_map)
-      query_axes = NULL
+      query_axes = NULL,
+      # Idea 8: shallow GO ancestor hops for E5 narrative only (not ranking)
+      go_ancestor_hops = 2L
     ),
     list(...)
   )
@@ -85,15 +87,25 @@ readLazyGasExploreConfig <- function(work_dir) {
 #'   timeout). Required when \code{use_llm = TRUE}.
 #' @param overrides Named character vector: column → class (wins over LLM).
 #' @param n_consistency Number of LLM samples for majority vote when
-#'   \code{use_llm = TRUE} (idea 5; default 3). E-series JSON is not multiplied.
+#'   \code{use_llm = TRUE} (idea 5; default 3). Only this column-name
+#'   classification is repeated; E-series JSON generation is never multiplied.
+#' @param temperature Sampling temperature for the vote samples (passed to
+#'   \code{llmChat} when supported). Ignored when \code{n_consistency = 1}.
+#' @param min_agreement Columns whose winning vote share is below this value
+#'   are flagged \code{low_confidence} (default 2/3, i.e. no strict majority
+#'   at N = 3).
 #' @return \code{data.frame} with \code{column}, \code{class}, \code{note},
-#'   plus \code{agreement} / \code{low_confidence} when self-consistency runs.
+#'   plus \code{agreement} (winning vote share), \code{low_confidence} and
+#'   \code{votes} (\code{class:count|...}); agreement is \code{NA} when no LLM
+#'   vote ran. See \code{.ann_column_map_meta()} for M3/M13 run metadata.
 #' @export
 classifyAnnColumns <- function(ann,
                                use_llm = FALSE,
                                llm = NULL,
                                overrides = NULL,
-                               n_consistency = 3L) {
+                               n_consistency = 3L,
+                               temperature = 0.5,
+                               min_agreement = 2 / 3) {
   if (is.null(ann) || !is.data.frame(ann) || !ncol(ann)) {
     return(data.frame(
       column = character(),
@@ -101,14 +113,16 @@ classifyAnnColumns <- function(ann,
       note = character(),
       agreement = numeric(),
       low_confidence = logical(),
+      votes = character(),
       stringsAsFactors = FALSE
     ))
   }
   cols <- names(ann)
   classes <- rep("free_description", length(cols))
   notes <- rep("use_llm=FALSE default", length(cols))
-  agreement <- rep(1, length(cols))
+  agreement <- rep(NA_real_, length(cols))
   low_confidence <- rep(FALSE, length(cols))
+  votes_chr <- rep("", length(cols))
   allowed <- c(
     "free_description", "go", "kegg", "pfam_interpro", "numeric", "other"
   )
@@ -117,30 +131,33 @@ classifyAnnColumns <- function(ann,
       llm <- .ai_config_llm_settings()
     }
     n <- max(1L, as.integer(n_consistency)[1L])
-    sample_mat <- matrix(NA_character_, nrow = n, ncol = length(cols))
-    for (s in seq_len(n)) {
-      sample_mat[s, ] <- .e0_llm_classify_columns(cols, llm = llm, allowed = allowed)
-    }
-    for (j in seq_along(cols)) {
-      votes <- sample_mat[, j]
-      votes <- votes[!is.na(votes) & nzchar(votes)]
-      if (!length(votes)) {
-        classes[j] <- "free_description"
-        agreement[j] <- 0
-        low_confidence[j] <- TRUE
-        notes[j] <- "llm classify empty"
+    # Self-consistency: N samples of column-name classification only
+    samples <- list()
+    for (s_i in seq_len(n)) {
+      r <- tryCatch(
+        .e0_llm_classify_columns(
+          cols, llm = llm, allowed = allowed,
+          temperature = if (n > 1L) temperature else NULL
+        ),
+        error = function(e) e
+      )
+      if (inherits(r, "error")) {
+        if (!length(samples)) {
+          stop(conditionMessage(r), call. = FALSE)
+        }
+        message("Ann column classify sample ", s_i, " failed: ", conditionMessage(r))
         next
       }
-      tab <- sort(table(votes), decreasing = TRUE)
-      classes[j] <- names(tab)[1L]
-      agreement[j] <- as.numeric(tab[1L]) / length(votes)
-      low_confidence[j] <- agreement[j] < 1 || length(tab) > 1L &&
-        as.numeric(tab[1L]) == as.numeric(tab[min(2L, length(tab))])
-      notes[j] <- sprintf(
-        "llm self-consistency N=%d agreement=%.2f",
-        n, agreement[j]
-      )
+      samples[[length(samples) + 1L]] <- r
     }
+    vote <- .e0_majority_vote(do.call(rbind, samples), min_agreement = min_agreement)
+    classes <- vote$class
+    agreement <- vote$agreement
+    low_confidence <- vote$low_confidence
+    votes_chr <- vote$votes
+    notes <- sprintf(
+      "llm self-consistency N=%d agreement=%.2f", length(samples), agreement
+    )
   }
   if (!is.null(overrides) && length(overrides)) {
     ov <- as.character(overrides)
@@ -149,7 +166,6 @@ classifyAnnColumns <- function(ann,
       if (cols[i] %in% names(ov)) {
         classes[i] <- ov[[cols[i]]]
         notes[i] <- "user override"
-        agreement[i] <- 1
         low_confidence[i] <- FALSE
       }
     }
@@ -170,7 +186,78 @@ classifyAnnColumns <- function(ann,
     note = notes,
     agreement = agreement,
     low_confidence = low_confidence,
+    votes = votes_chr,
     stringsAsFactors = FALSE
+  )
+}
+
+#' Majority vote per column over classification samples
+#'
+#' Ties are broken by first appearance in sample order (sample 1 wins ties).
+#' @param sample_mat Character matrix, one row per sample, one column per ann
+#'   column (\code{NA} / empty entries are ignored).
+#' @param min_agreement Winning share below this -> \code{low_confidence}.
+#' @return data.frame(class, agreement, low_confidence, votes)
+#' @keywords internal
+.e0_majority_vote <- function(sample_mat, min_agreement = 2 / 3) {
+  sample_mat <- as.matrix(sample_mat)
+  nc <- ncol(sample_mat)
+  out <- data.frame(
+    class = rep("free_description", nc),
+    agreement = rep(0, nc),
+    low_confidence = rep(TRUE, nc),
+    votes = rep("", nc),
+    stringsAsFactors = FALSE
+  )
+  for (j in seq_len(nc)) {
+    v <- sample_mat[, j]
+    v <- v[!is.na(v) & nzchar(v)]
+    if (!length(v)) {
+      next
+    }
+    u <- unique(v)
+    cnt <- vapply(u, function(x) sum(v == x), integer(1L))
+    w <- which.max(cnt)
+    out$class[j] <- u[w]
+    out$agreement[j] <- cnt[w] / length(v)
+    out$low_confidence[j] <- out$agreement[j] < min_agreement - 1e-9
+    out$votes[j] <- paste(paste0(u, ":", cnt), collapse = "|")
+  }
+  out
+}
+
+#' Self-consistency metadata for run_metadata (M3 / M13)
+#'
+#' @param map Ann column map (from [classifyAnnColumns()] or the saved YAML).
+#' @return list(self_consistency, n_columns, n_samples, agreement_mean,
+#'   column_agreement_rate, low_confidence_columns, low_confidence_rate)
+#' @keywords internal
+.ann_column_map_meta <- function(map) {
+  if (is.null(map) || !is.data.frame(map) || !nrow(map) ||
+      !"agreement" %in% names(map) || all(is.na(map$agreement))) {
+    return(list(
+      self_consistency = "not_run",
+      n_columns = if (is.data.frame(map)) nrow(map) else 0L
+    ))
+  }
+  ag <- as.numeric(map$agreement)
+  low <- as.logical(map$low_confidence %||% rep(FALSE, nrow(map)))
+  low[is.na(low)] <- FALSE
+  n_s <- NA_integer_
+  if ("votes" %in% names(map)) {
+    v1 <- as.character(map$votes)[1L]
+    if (!is.na(v1) && nzchar(v1)) {
+      n_s <- sum(as.integer(sub("^.*:", "", strsplit(v1, "|", fixed = TRUE)[[1L]])))
+    }
+  }
+  list(
+    self_consistency = "ok",
+    n_columns = nrow(map),
+    n_samples = n_s,
+    agreement_mean = mean(ag, na.rm = TRUE),
+    column_agreement_rate = mean(ag >= 1 - 1e-9, na.rm = TRUE),
+    low_confidence_columns = as.list(as.character(map$column[low])),
+    low_confidence_rate = mean(low)
   )
 }
 
@@ -303,7 +390,7 @@ classifyAnnColumns <- function(ann,
 
 #' Gemma column-name-only classify (one scrutiny pass if labels invalid)
 #' @keywords internal
-.e0_llm_classify_columns <- function(cols, llm, allowed) {
+.e0_llm_classify_columns <- function(cols, llm, allowed, temperature = NULL) {
   cols <- as.character(cols)
   sys <- paste(
     "You classify genome annotation table column names for a plant genetics report.",
@@ -333,7 +420,8 @@ classifyAnnColumns <- function(ann,
       model = llm$model,
       base_url = llm$base_url,
       json_mode = TRUE,
-      timeout = llm$timeout %||% 120
+      timeout = llm$timeout %||% 120,
+      temperature = temperature
     ),
     error = function(e) e
   )
@@ -402,6 +490,15 @@ classifyAnnColumns <- function(ann,
   path
 }
 
+#' YAML numeric vector (missing / ".na.real" -> NA)
+#' @keywords internal
+.e0_yaml_num <- function(x, n) {
+  if (is.null(x)) {
+    return(rep(NA_real_, n))
+  }
+  suppressWarnings(as.numeric(unlist(x)))
+}
+
 #' @keywords internal
 .read_ann_column_map <- function(work_dir) {
   path <- file.path(path.expand(work_dir), "ann_column_map.yaml")
@@ -421,6 +518,9 @@ classifyAnnColumns <- function(ann,
       column = as.character(raw$column),
       class = as.character(raw$class),
       note = as.character(raw$note %||% ""),
+      agreement = .e0_yaml_num(raw$agreement, length(raw$column)),
+      low_confidence = as.logical(raw$low_confidence %||% rep(FALSE, length(raw$column))),
+      votes = as.character(raw$votes %||% rep("", length(raw$column))),
       stringsAsFactors = FALSE
     ))
   }
@@ -430,6 +530,13 @@ classifyAnnColumns <- function(ann,
       column = vapply(raw, function(r) as.character(r$column %||% ""), character(1L)),
       class = vapply(raw, function(r) as.character(r$class %||% ""), character(1L)),
       note = vapply(raw, function(r) as.character(r$note %||% ""), character(1L)),
+      agreement = vapply(raw, function(r) {
+        as.numeric(r$agreement %||% NA_real_)[1L]
+      }, numeric(1L)),
+      low_confidence = vapply(raw, function(r) {
+        isTRUE(as.logical(r$low_confidence %||% FALSE)[1L])
+      }, logical(1L)),
+      votes = vapply(raw, function(r) as.character(r$votes %||% "")[1L], character(1L)),
       stringsAsFactors = FALSE
     ))
   }
