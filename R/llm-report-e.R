@@ -468,23 +468,32 @@
     message("E: bad JSON for ", source, " / ", gene_id, " — template fallback")
     return(out)
   }
-  message("B5: check '", return_key, "' for ", gene_id, "...")
-  b5 <- .e_b5_check_and_fix(llm, text, allow, return_key)
+  message("Quality gate: check '", return_key, "' for ", gene_id, "...")
+  # Idea 3 / ADR: sentence-level gate; keep text + 要確認 (no full template drop)
+  b5 <- .e_quality_gate_check(
+    llm = llm,
+    text = text,
+    allow = allow,
+    return_key = return_key,
+    payload = payload,
+    check_nli = isTRUE(getOption("lazygas.eqg_nli", TRUE))
+  )
   out$b5 <- b5
-  if (!isTRUE(b5$ok)) {
-    out$text <- .e_template_text(source, gene_id, payload)
-    out$error <- b5$reason %||% "b5_failed"
-    out$raw <- raw
-    message("B5: fail '", return_key, "' for ", gene_id, " — template fallback")
-    return(out)
-  }
-  if (isTRUE(b5$rewritten)) {
-    message("B5: pass '", return_key, "' for ", gene_id, " (rewritten)")
+  out$needs_review <- isTRUE(b5$needs_review)
+  out$review_reasons <- b5$review_reasons %||% list()
+  if (isTRUE(b5$needs_review)) {
+    message(
+      "Quality gate: needs review '", return_key, "' for ", gene_id,
+      " (", b5$reason %||% "?", ")"
+    )
+  } else if (isTRUE(b5$rewritten)) {
+    message("Quality gate: pass '", return_key, "' for ", gene_id, " (rewritten)")
   } else {
-    message("B5: pass '", return_key, "' for ", gene_id)
+    message("Quality gate: pass '", return_key, "' for ", gene_id)
   }
   out$ok <- TRUE
   out$text <- b5$text
+  out$error <- if (isTRUE(b5$needs_review)) b5$reason else NULL
   out$raw <- raw
   out
 }
@@ -497,6 +506,8 @@
                               trait_text = NULL,
                               free_text = character(),
                               keyword_details = NULL) {
+  # Idea 1: record candidate spans for grounding (M1)
+  spans <- splitEvidenceSpans(free_text)
   sentences <- .e_split_sentences(free_text)
   matched <- as.character(keyword_details$matched_keywords %||% character())
   syn <- keyword_details$matched_synonym %||% list()
@@ -520,6 +531,7 @@
       }
     }
   }
+  grounded <- groundClaimsToSpans(unique(hit_sent), spans)
   payload <- list(
     trait_text = trait_text %||% "",
     Gene_ID = gene_id,
@@ -529,7 +541,11 @@
     matched_related = rel,
     unmatched = unmatched,
     matched_context = ctx,
-    matched_sentences = unique(hit_sent)
+    candidate_spans = spans,
+    matched_sentences = grounded$kept,
+    discarded_ungrounded_sentences = grounded$discarded,
+    span_hit_rate = grounded$span_hit_rate,
+    span_zero_hit = isTRUE(grounded$zero_hit)
   )
   # drop empty arrays optionally kept for simplicity
   payload
@@ -2290,9 +2306,10 @@
     )
     gene_results[[gid]] <- gr
     for (src in names(gr$results)) {
-      b5 <- gr$results[[src]]$b5
-      if (!is.null(b5) && isFALSE(b5$ok)) {
-        b5_failures[[paste(gid, src, sep = "/")]] <- b5
+      res_src <- gr$results[[src]]
+      b5 <- res_src$b5
+      if (isTRUE(res_src$needs_review) || (!is.null(b5) && isTRUE(b5$needs_review))) {
+        b5_failures[[paste(gid, src, sep = "/")]] <- b5 %||% res_src
       }
     }
   }
@@ -2455,11 +2472,16 @@
         next
       }
       lab <- unname(label_map[src]) %||% src
+      body <- if (isTRUE(res$needs_review)) {
+        .eqg_mark_needs_review_html(res$text, res$review_reasons %||% list())
+      } else {
+        paste0("<p>", .report_escape_html(res$text), "</p>\n")
+      }
       blocks <- c(
         blocks,
         paste0(
           "<h5>", .report_escape_html(lab), "</h5>\n",
-          "<p>", .report_escape_html(res$text), "</p>\n"
+          body
         )
       )
     }
@@ -2481,9 +2503,10 @@
     parts <- c(
       parts,
       paste0(
-        "<p><strong>Numeric grounding failures (B5)</strong>: ",
+        "<p><strong>要確認 (quality gate)</strong>: ",
         .report_escape_html(paste(names(e_run$b5_failures), collapse = ", ")),
-        " — B5 checks digits only; non-numeric claims are not verified.",
+        " — sentence-level numeric + implication check; full-source English",
+        " template fallback is not used.",
         "</p>\n"
       )
     )

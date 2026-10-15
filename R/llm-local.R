@@ -22,6 +22,8 @@ llmHealthCheck <- function(base_url = NULL, timeout = 5) {
 #' @param base_url Ollama base URL.
 #' @param json_mode If \code{TRUE}, request JSON-formatted output.
 #' @param timeout Request timeout in seconds.
+#' @param temperature Optional sampling temperature (Ollama \code{options}).
+#'   \code{NULL} keeps the server default.
 #'
 #' @return Assistant message content as a character string.
 #' @export
@@ -29,7 +31,8 @@ llmChat <- function(messages,
                     model = NULL,
                     base_url = NULL,
                     json_mode = FALSE,
-                    timeout = 120) {
+                    timeout = 120,
+                    temperature = NULL) {
   if (!is.list(messages) || !length(messages)) {
     stop("'messages' must be a non-empty list.", call. = FALSE)
   }
@@ -43,6 +46,9 @@ llmChat <- function(messages,
   )
   if (isTRUE(json_mode)) {
     body$format <- "json"
+  }
+  if (!is.null(temperature) && is.finite(as.numeric(temperature)[1L])) {
+    body$options <- list(temperature = as.numeric(temperature)[1L])
   }
 
   resp <- .llm_http_post(
@@ -872,10 +878,11 @@ llm_report <- function(object,
         model = llm$model,
         report_file = basename(report_path),
         b5_failures = as.list(names(e_b5_all)),
-        b5_numeric_only = TRUE,
+        quality_gate_version = "idea3_v1",
+        b5_numeric_only = FALSE,
         b5_note = paste(
-          "B5 verifies numeric tokens against payloads only;",
-          "non-numeric overclaims are not checked."
+          "Unified quality gate (idea 3): sentence-level numeric + optional NLI;",
+          "failed sentences kept with 要確認; no full-source English template drop."
         ),
         created_at = stamp,
         config = e_cfg,
