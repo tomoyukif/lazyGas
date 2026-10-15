@@ -20,6 +20,7 @@
     non_missing = "Non-missing phenotype",
     candidate_list = "Candidate list",
     hypothesis_cards = "Hypothesis cards",
+    claim_triangulation = "Claim triangulation (sources)",
     evidence = "Evidence",
     genes_in_region = "Genes in candidate region",
     selected_by = "Selected by",
@@ -1069,11 +1070,20 @@
       )
     )
   }
+  claim_html <- ""
+  if (!is.null(e_run) && !is.null(e_run$claim_table) && nrow(e_run$claim_table)) {
+    claim_html <- paste0(
+      "<h3>", .report_escape_html(ui$claim_triangulation %||% "Claim triangulation"),
+      "</h3>\n",
+      formatClaimTriangulationHtml(e_run$claim_table)
+    )
+  }
   paste0(
     "<h2>", .report_escape_html(header), "</h2>\n",
     region_count_html,
     cs_html,
     hyp_html,
+    claim_html,
     "<h3>", .report_escape_html(ui$candidate_list), "</h3>\n",
     if (nrow(sub)) {
       .report_candidate_table_html(

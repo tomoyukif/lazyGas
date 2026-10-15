@@ -1799,16 +1799,18 @@
     summary = payload$summary %||% "",
     prose = payload$prose %||% list(),
     coded = .e_coded_qualitative(payload$coded),
-    plausibility_label = label
+    plausibility_label = label,
+    claim_rows = payload$claim_rows %||% list(),
+    hypothesis_views = payload$hypothesis_views %||% list(),
+    view_conflicts = payload$view_conflicts %||% list()
   )
   sys <- paste(
-    "You are a plant genetics analyst. Using ONLY the provided brief summary,",
-    "prior source prose, and coded category labels for one gene, write a free",
-    "but careful interpretation of whether this gene looks related to the",
-    "trait. Integrate: keyword/function fit, expression specificity and profile",
-    "(name high-expression tissues when provided),",
-    "domain/structure evidence, and variant-effect impact when present.",
-    "Base every claim on the supplied summary/prose/labels; do not invent",
+    "You are a plant genetics analyst. Primary inputs are the claim triangulation",
+    "rows, hypothesis-card views, and view-conflict notes (when provided), plus",
+    "the brief summary / prose. Do NOT invent causal links, Gene_IDs, pathways,",
+    "or traits absent from those inputs. Do NOT declare a single winning gene",
+    "across views; keep competing champions as co-existing hypotheses.",
+    "Base every claim on the supplied materials; do not invent",
     "pathways, orthologs, phenotypes, or numbers absent from the payload.",
     "A credible set does NOT prove the causal SNP or gene — say so when",
     "resolution is weak or mapping is multi-gene.",
@@ -2153,6 +2155,16 @@
   p10$plausibility_meta <- .plausibility_run_meta(
     cfg$plausibility %||% loadPlausibilityConfig()
   )
+  # Idea 2 + idea 6 narrative: claim rows for this gene as primary input
+  p10$claim_rows <- buildClaimTriangulation(
+    gene_rows = if (is.data.frame(cand_row)) cand_row else {
+      as.data.frame(cand_row, stringsAsFactors = FALSE)
+    },
+    coded_by_gene = setNames(list(coded), gene_id),
+    active_sources = cfg$active_sources %||% NULL
+  )
+  p10$hypothesis_views <- cfg$hypothesis_views %||% list()
+  p10$view_conflicts <- cfg$view_conflicts %||% list()
   if (isTRUE(use_llm)) {
     res10 <- .e_call_source(
       "interpretation", gene_id, p10,
@@ -2285,12 +2297,25 @@
     }
   }
   message("E: peak ", peak_id %||% "?", " gene sources done")
+  # Idea 2: claim triangulation (schema separate from view conflicts)
+  coded_by_gene <- lapply(gene_results, function(gr) gr$coded %||% list())
+  names(coded_by_gene) <- names(gene_results)
+  claim_vocab <- loadClaimKeyVocab()
+  claim_table <- buildClaimTriangulation(
+    gene_rows = genes,
+    coded_by_gene = coded_by_gene,
+    active_sources = cfg$active_sources %||% NULL,
+    vocab = claim_vocab
+  )
   list(
     genes = genes,
     gene_results = gene_results,
     windows = windows,
     protein_map = protein_map,
-    b5_failures = b5_failures
+    b5_failures = b5_failures,
+    claim_table = claim_table,
+    claim_vocab_version = claim_vocab$version,
+    claim_coverage = claimTriangulationCoverage(claim_table)
   )
 }
 

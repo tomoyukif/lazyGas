@@ -1,0 +1,34 @@
+# Claim triangulation vocabulary (idea 2). Version recorded in run_metadata.
+# status per gene×key: support | contradict | absent | unknown
+version: "1"
+keys:
+  - id: near_lead
+    channel: gwas_dist
+    description: "Gene is near the GWAS lead (high score_gwas_dist)"
+  - id: strong_peak_assoc
+    channel: gwas_peak
+    description: "Strong within-peak association signal"
+  - id: high_impact_variant
+    channel: snpeff
+    description: "HIGH impact variant annotated for the gene"
+  - id: moderate_impact_variant
+    channel: snpeff
+    description: "MODERATE impact (without requiring HIGH)"
+  - id: annotation_trait_match
+    channel: annotation
+    description: "Annotation / keyword match to the trait query (score_annotation mid+)"
+  - id: tissue_expression_match
+    channel: expression
+    description: "Expression pattern matches queried tissues when expression is active"
+  - id: go_term_present
+    channel: go
+    description: "GO identifiers present in annotation"
+  - id: kegg_pathway_present
+    channel: kegg
+    description: "KEGG pathway identifiers present in annotation"
+  - id: in_credible_set_locus
+    channel: finemap
+    description: "Gene intersects the credible-set locus window"
+  - id: multi_gene_mapping
+    channel: gwas
+    description: "Locus mapping resolves to multiple genes (weak exclusivity)"

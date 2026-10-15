@@ -711,6 +711,10 @@ llm_report <- function(object,
       e_cfg_run <- e_cfg
       e_cfg_run$active_sources <- sources
       e_cfg_run$plausibility <- loadPlausibilityConfig()
+      if (!is.null(reinterpret_peak)) {
+        e_cfg_run$hypothesis_views <- reinterpret_peak$champions
+        e_cfg_run$view_conflicts <- reinterpret_peak$conflicts
+      }
       e_run <- .report_e_run_peak(
         work_dir = work_dir,
         mapping_mode = e_cfg$mapping_mode,
@@ -883,6 +887,7 @@ llm_report <- function(object,
         } else {
           NA_real_
         },
+        claim_keys_version = loadClaimKeyVocab()$version,
         active_sources = as.list(sources)
       )
     )
