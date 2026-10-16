@@ -674,12 +674,43 @@ llm_report <- function(object,
       if (nrow(simple) && !"Chr" %in% names(simple) && "Gene_chr" %in% names(simple)) {
         simple$Chr <- simple$Gene_chr
       }
-      # Curated gene_set: keep all CS∩GFF hits (do not re-truncate by PIP top_n).
+      # Curated gene_set: do not re-truncate by PIP top_n.
       # Otherwise E top_n comes from explore config.
       e_top <- if (length(gene_set)) {
         Inf
       } else {
         e_cfg$top_n %||% Inf
+      }
+      # Champions shown on the hypothesis-card table, including genes with
+      # no SnpEff row on a credible-set variant.
+      card_champion_ids <- character()
+      if (!is.null(reinterpret_peak) && !is.null(reinterpret_peak$champions)) {
+        card_champion_ids <- as.character(reinterpret_peak$champions$Gene_ID)
+        card_champion_ids <- card_champion_ids[
+          !is.na(card_champion_ids) & nzchar(card_champion_ids)
+        ]
+      }
+      if (length(card_champion_ids) && !is.null(rank_peak) && nrow(rank_peak) &&
+          "Gene_ID" %in% names(rank_peak)) {
+        have <- if (nrow(simple) && "Gene_ID" %in% names(simple)) {
+          as.character(simple$Gene_ID)
+        } else {
+          character()
+        }
+        missing <- setdiff(card_champion_ids, have)
+        if (length(missing)) {
+          add <- rank_peak[as.character(rank_peak$Gene_ID) %in% missing, , drop = FALSE]
+          if (nrow(add)) {
+            if (!nrow(simple)) {
+              simple <- add
+            } else {
+              for (nm in setdiff(names(simple), names(add))) {
+                add[[nm]] <- NA
+              }
+              simple <- rbind(simple, add[, names(simple), drop = FALSE])
+            }
+          }
+        }
       }
       kw_hits <- .keyword_hits_from_rank_result(
         if (!is.null(evidence_rank) && nrow(evidence_rank)) {
@@ -745,6 +776,7 @@ llm_report <- function(object,
         llm = llm,
         resolution = resolution,
         top_n = e_top,
+        keep_ids = card_champion_ids,
         cfg = e_cfg_run,
         gff_windows = e_gff_tables$windows,
         protein_map = e_gff_tables$protein_map

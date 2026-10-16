@@ -2386,6 +2386,7 @@
                                llm = NULL,
                                resolution = NULL,
                                top_n = Inf,
+                               keep_ids = NULL,
                                cfg = list(),
                                gff_windows = NULL,
                                protein_map = NULL) {
@@ -2405,7 +2406,8 @@
     credible_set = credible_set,
     gff_windows = windows,
     snpeff = snpeff,
-    top_n = top_n
+    top_n = top_n,
+    keep_ids = keep_ids
   )
   ann_map <- .read_ann_column_map(work_dir)
   if (is.null(ann_map) && !is.null(ann)) {

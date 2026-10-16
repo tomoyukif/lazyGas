@@ -880,7 +880,8 @@ classifyAnnColumns <- function(ann,
                                    credible_set,
                                    gff_windows,
                                    snpeff = NULL,
-                                   top_n = Inf) {
+                                   top_n = Inf,
+                                   keep_ids = NULL) {
   empty <- data.frame(
     Gene_ID = character(),
     Name = character(),
@@ -932,6 +933,11 @@ classifyAnnColumns <- function(ann,
     }
   }
   ids <- intersect(ids, unique(cand$Gene_ID))
+  # Hypothesis-card champions are narrated even without a credible-set SnpEff hit.
+  keep_ids <- unique(as.character(keep_ids %||% character()))
+  keep_ids <- keep_ids[!is.na(keep_ids) & nzchar(keep_ids)]
+  keep_ids <- intersect(keep_ids, unique(cand$Gene_ID))
+  ids <- unique(c(ids, keep_ids))
   if (!length(ids)) {
     return(empty)
   }
@@ -1012,7 +1018,8 @@ classifyAnnColumns <- function(ann,
   }
   out <- out[ord, , drop = FALSE]
   if (is.finite(top_n) && top_n >= 1 && nrow(out) > top_n) {
-    out <- out[seq_len(as.integer(top_n)), , drop = FALSE]
+    head_ids <- as.character(out$Gene_ID[seq_len(as.integer(top_n))])
+    out <- out[as.character(out$Gene_ID) %in% unique(c(head_ids, keep_ids)), , drop = FALSE]
   }
   rownames(out) <- NULL
   out
