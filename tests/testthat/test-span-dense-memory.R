@@ -50,3 +50,62 @@ test_that("debate grounding counts invented genes", {
   expect_true(v$n_violations >= 1L)
   expect_true("Os99g9999999" %in% v$bad_genes)
 })
+
+test_that("runPeakDebateV1 offline fills deferred texts without LLM", {
+  rp <- data.frame(
+    Gene_ID = c("Os01g0000010", "Os01g0000020"),
+    rank_within_peak = 1:2,
+    composite_score = c(0.9, 0.7),
+    score_snpeff = c(0.5, 0.4),
+    score_gwas_dist = c(0.3, 0.2),
+    score_gwas_peak = c(0.2, 0.1),
+    score_annotation = c(0.1, 0.1),
+    stringsAsFactors = FALSE
+  )
+  pkt <- buildPeakDebateV1(rp)
+  expect_true(isTRUE(pkt$ok))
+  out <- runPeakDebateV1(pkt, use_llm = FALSE, llm = NULL)
+  expect_false(isTRUE(out$llm_ran))
+  expect_equal(out$llm_calls, 0L)
+  expect_match(out$recommend_text, "deferred")
+  expect_match(out$critique_text, "deferred")
+  expect_match(out$judge_text, "deferred")
+  expect_true(is.list(out$grounding))
+  html <- formatPeakDebateHtml(out)
+  expect_match(html, "Peak debate")
+  expect_match(html, "deferred")
+})
+
+test_that("runPeakDebateV1 with mock llmChat does three sequential calls", {
+  rp <- data.frame(
+    Gene_ID = c("Os01g0000010", "Os01g0000020"),
+    rank_within_peak = 1:2,
+    composite_score = c(0.9, 0.7),
+    stringsAsFactors = FALSE
+  )
+  pkt <- buildPeakDebateV1(rp)
+  n <- 0L
+  testthat::local_mocked_bindings(
+    llmChat = function(messages, model, base_url, json_mode = TRUE, timeout = 600) {
+      n <<- n + 1L
+      roles <- c("recommend", "critique", "judge")
+      role <- roles[min(n, 3L)]
+      jsonlite::toJSON(
+        list(text = paste0(role, " ok for Os01g0000010")),
+        auto_unbox = TRUE
+      )
+    },
+    .package = "lazyGas"
+  )
+  out <- runPeakDebateV1(
+    pkt,
+    use_llm = TRUE,
+    llm = list(model = "mock", base_url = "http://127.0.0.1:9")
+  )
+  expect_true(isTRUE(out$llm_ran))
+  expect_equal(out$llm_calls, 3L)
+  expect_match(out$recommend_text, "recommend ok")
+  expect_match(out$critique_text, "critique ok")
+  expect_match(out$judge_text, "judge ok")
+  expect_equal(out$grounding$n_violations, 0L)
+})

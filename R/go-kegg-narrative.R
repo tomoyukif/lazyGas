@@ -7,10 +7,12 @@
 #   default 2) and a simple trait-token overlap score are computed in code and
 #   passed to the LLM for E5/E6 prose only.
 # - NOTHING here feeds composite_score / rank_within_peak (no ranking channel).
-# - If go-basic.obo is not available locally (never downloaded here), expansion
-#   is skipped and IDs are kept as-is (\code{go_ids}); metadata records
-#   \code{skipped_no_obo}.
+# - If go-basic.obo is missing locally, it is downloaded once into the ID cache
+#   (same URL as GO name maps) when \code{download = TRUE}. Failure to fetch
+#   skips expansion (\code{skipped_no_obo}) and keeps table IDs as-is.
 # - KEGG has no hierarchy file in the package: only IDs + trait overlap.
+
+.GO_BASIC_OBO_URL <- "http://current.geneontology.org/ontology/go-basic.obo"
 
 .GO_ANCESTOR_HOPS_DEFAULT <- 2L
 
@@ -26,17 +28,32 @@
 
 .go_graph_env <- new.env(parent = emptyenv())
 
-#' Locate a local go-basic.obo without downloading
+#' Locate go-basic.obo (optional one-shot download into ID cache)
+#'
+#' @param download If \code{TRUE} and the file is missing, fetch from Gene
+#'   Ontology current release into \code{.lazygas_id_cache_dir()}.
 #' @keywords internal
-.go_obo_file <- function(cache_dir = NULL, obo_path = NULL) {
-  if (!is.null(obo_path) && file.exists(obo_path)) {
-    return(path.expand(obo_path))
+.go_obo_file <- function(cache_dir = NULL, obo_path = NULL, download = TRUE) {
+  if (!is.null(obo_path) && nzchar(as.character(obo_path)[1L]) &&
+      file.exists(obo_path)) {
+    return(path.expand(as.character(obo_path)[1L]))
   }
   cand <- file.path(.lazygas_id_cache_dir(cache_dir), "go-basic.obo")
-  if (file.exists(cand)) {
+  if (file.exists(cand) && isTRUE(file.info(cand)$size > 0)) {
     return(cand)
   }
-  NULL
+  if (!isTRUE(download)) {
+    return(NULL)
+  }
+  message("Downloading go-basic.obo for ancestor expansion...")
+  if (!.lazygas_download_file(.GO_BASIC_OBO_URL, cand, mode = "wb")) {
+    warning(
+      "Failed to download go-basic.obo; GO ancestor expansion skipped.",
+      call. = FALSE
+    )
+    return(NULL)
+  }
+  cand
 }
 
 #' Parse go-basic.obo into parent links (is_a, part_of) and names
@@ -173,7 +190,8 @@
                                  cache_dir = NULL,
                                  obo_path = NULL,
                                  hops = .GO_ANCESTOR_HOPS_DEFAULT,
-                                 generic_ids = NULL) {
+                                 generic_ids = NULL,
+                                 download = TRUE) {
   hops <- as.integer(hops %||% .GO_ANCESTOR_HOPS_DEFAULT)[1L]
   generic_ids <- generic_ids %||% .GO_GENERIC_IDS
   go_ids <- unique(as.character(go_ids %||% character()))
@@ -200,7 +218,7 @@
   if (hops < 1L) {
     return(skip("skipped_hops_zero"))
   }
-  obo <- .go_obo_file(cache_dir, obo_path)
+  obo <- .go_obo_file(cache_dir, obo_path, download = download)
   graph <- if (!is.null(obo)) {
     tryCatch(.go_obo_graph(obo), error = function(e) NULL)
   } else {

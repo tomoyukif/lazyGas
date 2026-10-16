@@ -354,6 +354,26 @@ test_that("GO enrichment skips gracefully without OBO and keeps IDs as-is", {
   expect_true(is.na(agg$go_generic_hit_rate))
 })
 
+test_that(".go_obo_file uses local path and skips download when asked", {
+  obo <- .write_test_obo()
+  cache <- tempfile("go_cache_")
+  dir.create(cache)
+  on.exit(unlink(c(obo, cache), recursive = TRUE), add = TRUE)
+
+  expect_identical(
+    normalizePath(lazyGas:::.go_obo_file(cache_dir = cache, obo_path = obo, download = FALSE)),
+    normalizePath(obo)
+  )
+  expect_null(lazyGas:::.go_obo_file(cache_dir = cache, download = FALSE))
+
+  # rds-only name cache must not block ancestor expansion when OBO is provided
+  # via cache after copy (simulates download landing go-basic.obo)
+  file.copy(obo, file.path(cache, "go-basic.obo"))
+  expect_true(file.exists(file.path(cache, "go-basic.obo")))
+  got <- lazyGas:::.go_obo_file(cache_dir = cache, download = FALSE)
+  expect_identical(normalizePath(got), normalizePath(file.path(cache, "go-basic.obo")))
+})
+
 test_that("KEGG narrative adds overlap only (no hierarchy)", {
   maps <- list(
     pathway = c(map00500 = "Starch and sucrose metabolism"),

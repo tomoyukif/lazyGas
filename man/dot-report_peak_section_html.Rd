@@ -21,7 +21,9 @@
   llm = NULL,
   e_run = NULL,
   reinterpret_peak = NULL,
-  evidence_rank = NULL
+  evidence_rank = NULL,
+  selection_map = NULL,
+  gff_windows = NULL
 )
 }
 \description{

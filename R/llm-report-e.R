@@ -1648,7 +1648,8 @@
     cache_dir = cache_dir,
     obo_path = obo_path,
     hops = hops,
-    generic_ids = generic_ids
+    generic_ids = generic_ids,
+    download = download
   )
   if (length(go_ids)) {
     payload$go_ids <- go_ids # kept as-is even when expansion is skipped

@@ -1085,14 +1085,11 @@
       reinterpret_peak = reinterpret_peak,
       claim_table = if (!is.null(e_run)) e_run$claim_table else NULL
     )
-    # Offline / use_llm=FALSE: still show code_facts skeleton via empty texts
-    deb$recommend_text <- deb$recommend_text %||% "(debate recommend deferred)"
-    deb$critique_text <- deb$critique_text %||% "(debate critique deferred)"
-    deb$judge_text <- deb$judge_text %||% "(debate judge deferred)"
-    deb$grounding <- debateJudgeGroundingViolations(
-      deb$judge_text, deb$code_facts
-    )
+    deb <- runPeakDebateV1(deb, use_llm = use_llm, llm = llm)
     debate_html <- formatPeakDebateHtml(deb)
+    if (!is.null(e_run)) {
+      e_run$debate <- deb
+    }
   }
   paste0(
     "<h2>", .report_escape_html(header), "</h2>\n",
