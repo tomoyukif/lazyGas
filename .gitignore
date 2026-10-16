@@ -6,6 +6,10 @@
 # Cursor local notes (reviews, agent context)
 .cursor/
 
+# Local reviews and design notes (not part of the package)
+codereview/
+docs/
+
 # Local plans and demo / Phase 1 run outputs
 plan/
 demo_output/
