@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 # Phase 0 baseline for agentic capability upgrade.
-# Captures current-agentic HTML + metadata for the fixed peak set (use_llm=FALSE
-# when no local LLM server is available; records M16 llm_call counts).
+# Captures current-agentic HTML + metadata for the fixed peak set (local LLM
+# is required; records M16 llm_call counts).
 
 suppressPackageStartupMessages({
   if (requireNamespace("devtools", quietly = TRUE)) {
@@ -51,10 +51,16 @@ sha <- tryCatch(
   error = function(e) NA_character_
 )
 ver <- as.character(utils::packageVersion("lazyGas"))
-use_llm <- isTRUE(as.logical(Sys.getenv("LAZYGAS_BASELINE_USE_LLM", "FALSE")))
 
 message("=== Phase 0 baseline ===")
-message("lazyGas=", ver, " sha=", sha, " use_llm=", use_llm)
+message("lazyGas=", ver, " sha=", sha)
+if (!llmHealthCheck()) {
+  stop(
+    "Local LLM is unreachable; baseline requires LLM. ",
+    "Start the SSH tunnel / Ollama and re-run.",
+    call. = FALSE
+  )
+}
 
 gds <- file.path(store_wd, "jrc_wrc_wgs_on_nb_genome.gds")
 companion <- file.path(store_wd, "jrc_wrc_wgs_on_nb_genome.lazygas")
@@ -126,13 +132,10 @@ for (spec in peak_plan) {
         text = spec$text,
         tissues = spec$tissues,
         object = lg,
-        use_llm = FALSE,
         save = FALSE
       ),
       peak_id = spec$peak_ids,
       rank_result = rank_result,
-      use_llm = use_llm,
-      query_use_llm = FALSE,
       gff = gff,
       ann = ann,
       work_dir = work_dir,
@@ -176,7 +179,6 @@ for (spec in peak_plan) {
   report_rows[[length(report_rows) + 1L]] <- data.frame(
     pheno = ph,
     peak_ids = paste(spec$peak_ids, collapse = ","),
-    use_llm = use_llm,
     elapsed_sec = elapsed,
     html_path = ifelse(is.na(html_path), NA_character_, html_path),
     work_dir = work_dir,
@@ -206,14 +208,13 @@ baseline_meta <- list(
   created_utc = format(Sys.time(), tz = "UTC", usetz = TRUE),
   git_sha = sha,
   lazyGas_version = ver,
-  use_llm = use_llm,
   peak_set = file.path(out_root, "agentic_eval/peak_set.md"),
   corpus_rank_dir = rank_dir,
   store_wd = store_wd,
   wall_elapsed_sec = wall,
   m16_note = paste0(
     "llm_calls per phenotype in baseline_reports.csv; ",
-    "use_llm=", use_llm, " (set LAZYGAS_BASELINE_USE_LLM=TRUE to re-run with LLM)"
+    "LLM required"
   ),
   m5_note = "Human M5 scoring deferred until HTML reviewed; peak set is fixed.",
   reports = summary_df
@@ -226,7 +227,7 @@ jsonlite::write_json(
   pretty = TRUE
 )
 
-# agentic_eval index
+# agentic_eval pointer (do not overwrite README.md)
 eval_dir <- file.path(out_root, "agentic_eval")
 writeLines(
   c(
@@ -237,9 +238,9 @@ writeLines(
     paste0("- reports: `", file.path(base_dir, "baseline_reports.csv"), "`"),
     paste0("- peak_set: `", file.path(eval_dir, "peak_set.md"), "`"),
     paste0("- git_sha: ", sha),
-    paste0("- use_llm: ", use_llm)
+    "- LLM: required"
   ),
-  file.path(eval_dir, "README.md")
+  file.path(eval_dir, "phase0_baseline_index.md")
 )
 
 message("=== Phase 0 done ===")

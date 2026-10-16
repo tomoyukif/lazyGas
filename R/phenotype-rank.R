@@ -37,8 +37,7 @@
 #' @param use_cache Use the companion-store evidence cache.
 #' @param save Save ranked results to the companion store (\code{phenotype_rank}
 #'   section).
-#' @param use_llm_relevance,download_tenor,query_use_llm,llm_model,llm_base_url,llm_timeout
-#'   Ignored; retained for call compatibility.
+#' @param download_tenor Ignored; retained for call compatibility.
 #' @param gff,gff_windows Passed to [collectGeneEvidence()] for finemap
 #'   GFF-window fallback when SnpEff is absent.
 #'
@@ -82,12 +81,7 @@ rankPhenotypeCandidates <- function(object,
                                     ),
                                     use_cache = TRUE,
                                     save = TRUE,
-                                    use_llm_relevance = NULL,
                                     download_tenor = FALSE,
-                                    query_use_llm = FALSE,
-                                    llm_model = NULL,
-                                    llm_base_url = NULL,
-                                    llm_timeout = NULL,
                                     gff = NULL,
                                     gff_windows = NULL) {
   if (!inherits(object, "LazyGas")) {

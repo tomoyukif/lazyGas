@@ -9,7 +9,6 @@ explainPhenotypeCandidates(
   query = NULL,
   object = NULL,
   top_n = 10L,
-  use_llm = TRUE,
   language = c("ja", "en"),
   model = NULL,
   base_url = NULL,
@@ -26,8 +25,6 @@ explainPhenotypeCandidates(
 
 \item{top_n}{Number of top genes to include in the explanation.}
 
-\item{use_llm}{Use local LLM when available.}
-
 \item{language}{Response language: \code{"ja"} or \code{"en"}.}
 
 \item{model, base_url}{LLM settings passed to \code{\link[=llmChat]{llmChat()}}.}
@@ -39,10 +36,10 @@ A character string (Markdown).
 }
 \description{
 Generates a Markdown summary of the top-ranked genes using only evidence
-collected during ranking. When \code{use_llm = FALSE}, a template-based
-report is returned.
+collected during ranking. Requires a reachable local LLM.
 }
 \details{
 For Phase 1, prefer the public entry point \code{\link[=llm_report]{llm_report()}}, which ranks
 candidates, verifies claims, and saves under \code{lazygas/ai_report/}.
+Non-LLM analysis ends at \code{\link[=listCandidate]{listCandidate()}}.
 }

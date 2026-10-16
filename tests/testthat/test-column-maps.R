@@ -22,7 +22,7 @@ test_that("annotation channel requires ann_column_map", {
     Description = "fruit weight",
     stringsAsFactors = FALSE
   )
-  q <- phenotypeQuery("fruit weight", tissues = "fruit")
+  q <- .offline_phenotype_query("fruit weight", tissues = "fruit")
   expect_error(
     collectGeneEvidence(
       gene_ids = "g1",
@@ -36,7 +36,7 @@ test_that("annotation channel requires ann_column_map", {
 })
 
 test_that("expression channel requires matrix and sample map", {
-  q <- phenotypeQuery("fruit weight", tissues = "fruit")
+  q <- .offline_phenotype_query("fruit weight", tissues = "fruit")
   expect_error(
     collectGeneEvidence(
       gene_ids = "g1",

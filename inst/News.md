@@ -5,6 +5,22 @@ the release or documentation update for that version.
 
 ---
 
+## Changes in version 0.11.0 (unreleased) — LLM required on agentic
+
+### LLM entry contract
++ Removed `use_llm` / `query_use_llm` / ignored `use_llm_relevance` from
+  `llm_report()`, `phenotypeQuery()`, `classifyAnnColumns()`,
+  `explainPhenotypeCandidates()`, `answerPhenotypeQuestion()`,
+  `runPeakDebateV1()`, and related internals.
++ Without-LLM analysis ends at `listCandidate()`. LLM features require a
+  reachable Ollama endpoint and `stop()` when unreachable (no whole-report
+  template / deferred-debate path).
++ Peak debate runs recommend → critique → judge via `llmChat`.
++ GO ancestor expansion auto-downloads `go-basic.obo` into the ID cache when
+  missing.
+
+---
+
 ## Changes in version 0.10.0 (2026-10-13) — interactive scores + finemap CS coords
 
 ### Interactive summary: phenotype rank scores

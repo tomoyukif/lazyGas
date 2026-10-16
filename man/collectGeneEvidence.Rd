@@ -21,11 +21,7 @@ collectGeneEvidence(
   ortholog_cols = c(gene_id = "gene_id", ortholog_id = "ortholog_id", score = "score"),
   use_cache = TRUE,
   literature_max = 5L,
-  use_llm_relevance = NULL,
   download_tenor = FALSE,
-  llm_model = NULL,
-  llm_base_url = NULL,
-  llm_timeout = NULL,
   gff = NULL,
   gff_windows = NULL
 )
@@ -72,7 +68,7 @@ Use \code{ortholog_graph} / \code{literature_graph}.}
 
 \item{use_cache}{Read/write evidence cache in the companion store.}
 
-\item{use_llm_relevance, download_tenor, llm_model, llm_base_url, llm_timeout}{Ignored; retained for call compatibility.}
+\item{download_tenor}{Ignored; retained for call compatibility.}
 
 \item{gff}{Optional \code{GRanges} for finemap GFF-window fallback when
 SnpEff is missing or does not assign a gene.}

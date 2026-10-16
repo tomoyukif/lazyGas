@@ -10,7 +10,6 @@ answerPhenotypeQuestion(
   query = NULL,
   object = NULL,
   top_n = 10L,
-  use_llm = TRUE,
   language = c("ja", "en"),
   model = NULL,
   base_url = NULL,
@@ -28,8 +27,6 @@ answerPhenotypeQuestion(
 
 \item{top_n}{Number of ranked genes to include as context.}
 
-\item{use_llm}{Use local LLM when available.}
-
 \item{language}{\code{"ja"} or \code{"en"}.}
 
 \item{model, base_url}{LLM settings.}
@@ -42,5 +39,5 @@ A character string answering the question.
 \description{
 Unlike \code{\link[=explainPhenotypeCandidates]{explainPhenotypeCandidates()}}, this function responds to a specific
 user question (e.g. gene comparison) instead of dumping a full evidence
-report. Uses a local LLM when available; otherwise a rule-based answer.
+report. Requires a reachable local LLM.
 }

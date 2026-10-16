@@ -69,7 +69,6 @@ library(lazyGas)
 
 .sidebar_llm_controls <- function() {
   tagList(
-    checkboxInput("use_llm", "Use local LLM for query parsing", value = FALSE),
     textInput("llm_model", "LLM model", value = Sys.getenv("LAZYGAS_LLM_MODEL", "gemma4-31b-64k:latest")),
     textInput("llm_url", "LLM URL", value = Sys.getenv("LAZYGAS_LLM_URL", "http://127.0.0.1:11435")),
     hr(),
@@ -420,7 +419,6 @@ server <- function(input, output, session) {
     input$stop_ollama_btn
     input$setup_apptainer_btn
     input$main_tabs
-    input$use_llm
     input$llm_model
     input$llm_url
 
@@ -449,16 +447,6 @@ server <- function(input, output, session) {
         tags$tr(
           tags$td(tags$strong("Server")),
           tags$td(if (isTRUE(running)) "Running" else "Not reachable")
-        ),
-        tags$tr(
-          tags$td(tags$strong("Use LLM")),
-          tags$td(
-            if (isTRUE(input$use_llm)) {
-              "Enabled for ranking and chat"
-            } else {
-              "Disabled (rule-based fallback)"
-            }
-          )
         ),
         tags$tr(tags$td(tags$strong("Selected model")), tags$td(tags$code(input$llm_model))),
         tags$tr(
@@ -827,7 +815,6 @@ server <- function(input, output, session) {
             tissues = input$tissues,
             stage = input$stage,
             conditions = if (nzchar(input$conditions)) input$conditions else NULL,
-            use_llm = isTRUE(input$use_llm),
             llm_model = input$llm_model,
             llm_base_url = input$llm_url,
             object = lg,
@@ -1182,7 +1169,6 @@ server <- function(input, output, session) {
             query = q,
             object = lg_obj(),
             top_n = min(input$top_n, nrow(df)),
-            use_llm = isTRUE(input$use_llm),
             language = input$explain_lang,
             model = input$llm_model,
             base_url = input$llm_url
@@ -1228,38 +1214,26 @@ server <- function(input, output, session) {
         tryCatch({
           update_task(0.2, "Preparing context")
           shiny::incProgress(0.2, detail = "Preparing context")
-          use_llm <- isTRUE(input$use_llm) &&
-            llmHealthCheck(base_url = input$llm_url, timeout = 3)
-          update_task(0.45, if (use_llm) "Calling local LLM" else "Building rule-based answer")
-          shiny::incProgress(
-            0.25,
-            detail = if (use_llm) "Calling local LLM" else "Building rule-based answer"
-          )
-          reply <- if (!use_llm) {
-            answerPhenotypeQuestion(
-              rank_result = df,
-              question = user_q,
-              query = q,
-              object = lg_obj(),
-              top_n = min(input$top_n, nrow(df)),
-              use_llm = FALSE,
-              language = input$explain_lang,
-              chat_history = msgs
-            )
-          } else {
-            answerPhenotypeQuestion(
-              rank_result = df,
-              question = user_q,
-              query = q,
-              object = lg_obj(),
-              top_n = min(input$top_n, nrow(df)),
-              use_llm = TRUE,
-              language = input$explain_lang,
-              model = input$llm_model,
-              base_url = input$llm_url,
-              chat_history = msgs
+          if (!isTRUE(llmHealthCheck(base_url = input$llm_url, timeout = 3))) {
+            stop(
+              "Local LLM server is not reachable at ", input$llm_url,
+              ". Start Ollama (see the Local LLM tab) and try again.",
+              call. = FALSE
             )
           }
+          update_task(0.45, "Calling local LLM")
+          shiny::incProgress(0.25, detail = "Calling local LLM")
+          reply <- answerPhenotypeQuestion(
+            rank_result = df,
+            question = user_q,
+            query = q,
+            object = lg_obj(),
+            top_n = min(input$top_n, nrow(df)),
+            language = input$explain_lang,
+            model = input$llm_model,
+            base_url = input$llm_url,
+            chat_history = msgs
+          )
           update_task(0.9, "Updating chat")
           shiny::incProgress(0.45, detail = "Updating chat")
           msgs <- chat_msgs()

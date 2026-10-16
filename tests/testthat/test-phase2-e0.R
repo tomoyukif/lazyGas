@@ -43,22 +43,47 @@ test_that("E0 CS chr/pos minmax uses in_credible_set coords", {
   expect_equal(info$n, 1L)
 })
 
-test_that("E0 classifyAnnColumns use_llm=FALSE defaults to free_description", {
+test_that("E0 classifyAnnColumns with mocked LLM and overrides", {
   ann <- data.frame(
     Gene_ID = "g1",
     Description = "starch synthase",
     GO = "GO:0001",
     stringsAsFactors = FALSE
   )
+  testthat::local_mocked_bindings(
+    llmHealthCheck = function(...) TRUE,
+    llmChat = function(...) {
+      '{"columns":[{"column":"Description","class":"free_description"},{"column":"GO","class":"free_description"}]}'
+    },
+    .package = "lazyGas"
+  )
+  llm <- list(model = "mock", base_url = "http://127.0.0.1:9")
   # Gene_ID included if passed — caller should pass function ann only
-  map <- classifyAnnColumns(ann[, c("Description", "GO"), drop = FALSE], use_llm = FALSE)
+  map <- classifyAnnColumns(
+    ann[, c("Description", "GO"), drop = FALSE], llm = llm, n_consistency = 1L
+  )
   expect_true(all(map$class == "free_description"))
   map2 <- classifyAnnColumns(
     ann[, c("Description", "GO"), drop = FALSE],
-    use_llm = FALSE,
+    llm = llm,
+    n_consistency = 1L,
     overrides = c(GO = "go")
   )
   expect_identical(map2$class[map2$column == "GO"], "go")
+})
+
+test_that("E0 classifyAnnColumns errors when LLM is unreachable", {
+  testthat::local_mocked_bindings(
+    llmHealthCheck = function(...) FALSE,
+    .package = "lazyGas"
+  )
+  expect_error(
+    classifyAnnColumns(
+      data.frame(Description = "x", GO = "y", stringsAsFactors = FALSE),
+      llm = list(model = "m", base_url = "http://127.0.0.1:9")
+    ),
+    "unreachable"
+  )
 })
 
 test_that("E0 normalize/validate maps class-kegg → kegg", {
@@ -97,13 +122,15 @@ test_that("E0 validate map reports missing names without subscript error", {
 })
 
 test_that("E0 LLM classify parser rejects bad JSON via stop", {
-  skip_if_not(exists("llmChat", mode = "function"))
-  # Force failure by pointing at unreachable URL with tiny timeout
-  llm <- list(model = "no-such-model", base_url = "http://127.0.0.1:9", timeout = 1)
+  testthat::local_mocked_bindings(
+    llmHealthCheck = function(...) TRUE,
+    llmChat = function(...) "this is not json",
+    .package = "lazyGas"
+  )
+  llm <- list(model = "mock", base_url = "http://127.0.0.1:9", timeout = 1)
   expect_error(
     classifyAnnColumns(
       data.frame(Description = "x", GO = "y", stringsAsFactors = FALSE),
-      use_llm = TRUE,
       llm = llm
     ),
     regexp = "classify"

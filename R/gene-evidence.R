@@ -44,8 +44,7 @@
 #' @param ortholog_table,ortholog_cols,literature_max Deprecated; ignored.
 #'   Use \code{ortholog_graph} / \code{literature_graph}.
 #' @param use_cache Read/write evidence cache in the companion store.
-#' @param use_llm_relevance,download_tenor,llm_model,llm_base_url,llm_timeout
-#'   Ignored; retained for call compatibility.
+#' @param download_tenor Ignored; retained for call compatibility.
 #' @param gff Optional \code{GRanges} for finemap GFF-window fallback when
 #'   SnpEff is missing or does not assign a gene.
 #' @param gff_windows Optional precomputed gene windows (from
@@ -77,11 +76,7 @@ collectGeneEvidence <- function(gene_ids,
                                 ),
                                 use_cache = TRUE,
                                 literature_max = 5L,
-                                use_llm_relevance = NULL,
                                 download_tenor = FALSE,
-                                llm_model = NULL,
-                                llm_base_url = NULL,
-                                llm_timeout = NULL,
                                 gff = NULL,
                                 gff_windows = NULL) {
   sources <- match.arg(sources, choices = .EVIDENCE_SOURCE_CHOICES, several.ok = TRUE)
@@ -92,9 +87,6 @@ collectGeneEvidence <- function(gene_ids,
   }
 
   search_text <- .phenotype_query_as_search_text(query)
-  if (isTRUE(use_llm_relevance)) {
-    warning("'use_llm_relevance' is ignored in this build.", call. = FALSE)
-  }
   if (isTRUE(download_tenor)) {
     warning(
       "'download_tenor' is ignored; provide expression_matrix and expression_sample_map.",
@@ -165,7 +157,6 @@ collectGeneEvidence <- function(gene_ids,
       query
     },
     sources = sources,
-    use_llm_relevance = FALSE,
     keyword_engine = "annotation_tier_v1",
     ann_columns = if ("annotation" %in% sources) {
       .ann_ranking_columns(ann_column_map)

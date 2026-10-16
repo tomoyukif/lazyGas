@@ -301,7 +301,7 @@ phase1DefaultSources <- function() {
   )
 }
 
-#' Ranking agent flags from YAML (keyword / LLM relevance)
+#' Ranking agent flags from YAML
 #' @keywords internal
 .ai_config_ranking_flags <- function() {
   cfg <- .ai_config_models()
@@ -309,7 +309,6 @@ phase1DefaultSources <- function() {
   list(
     use_keyword = isTRUE(ranking$use_keyword %||% TRUE),
     use_semantic = FALSE,
-    use_llm_relevance = isTRUE(ranking$use_llm_relevance %||% TRUE),
     llm_model = as.character(
       ranking$llm_model %||%
         (cfg$agents$main$model %||% "gemma4-31b-64k:latest")

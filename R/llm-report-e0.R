@@ -80,15 +80,16 @@ readLazyGasExploreConfig <- function(work_dir) {
 
 #' Classify annotation columns for E1/E5–E7
 #'
+#' Uses a local LLM to classify from column names only (no cell examples).
+#' Requires a reachable LLM.
+#'
 #' @param ann Annotation \code{data.frame}.
-#' @param use_llm If \code{FALSE}, all columns become \code{free_description}.
-#'   If \code{TRUE}, Gemma classifies from column names only (no cell examples).
 #' @param llm LLM settings from \code{.ai_config_llm_settings()} (model / base_url /
-#'   timeout). Required when \code{use_llm = TRUE}.
+#'   timeout).
 #' @param overrides Named character vector: column → class (wins over LLM).
-#' @param n_consistency Number of LLM samples for majority vote when
-#'   \code{use_llm = TRUE} (idea 5; default 3). Only this column-name
-#'   classification is repeated; E-series JSON generation is never multiplied.
+#' @param n_consistency Number of LLM samples for majority vote (idea 5;
+#'   default 3). Only this column-name classification is repeated; E-series
+#'   JSON generation is never multiplied.
 #' @param temperature Sampling temperature for the vote samples (passed to
 #'   \code{llmChat} when supported). Ignored when \code{n_consistency = 1}.
 #' @param min_agreement Columns whose winning vote share is below this value
@@ -96,11 +97,10 @@ readLazyGasExploreConfig <- function(work_dir) {
 #'   at N = 3).
 #' @return \code{data.frame} with \code{column}, \code{class}, \code{note},
 #'   plus \code{agreement} (winning vote share), \code{low_confidence} and
-#'   \code{votes} (\code{class:count|...}); agreement is \code{NA} when no LLM
-#'   vote ran. See \code{.ann_column_map_meta()} for M3/M13 run metadata.
+#'   \code{votes} (\code{class:count|...}). See \code{.ann_column_map_meta()}
+#'   for M3/M13 run metadata.
 #' @export
 classifyAnnColumns <- function(ann,
-                               use_llm = FALSE,
                                llm = NULL,
                                overrides = NULL,
                                n_consistency = 3L,
@@ -118,47 +118,38 @@ classifyAnnColumns <- function(ann,
     ))
   }
   cols <- names(ann)
-  classes <- rep("free_description", length(cols))
-  notes <- rep("use_llm=FALSE default", length(cols))
-  agreement <- rep(NA_real_, length(cols))
-  low_confidence <- rep(FALSE, length(cols))
-  votes_chr <- rep("", length(cols))
   allowed <- c(
     "free_description", "go", "kegg", "pfam_interpro", "numeric", "other"
   )
-  if (isTRUE(use_llm)) {
-    if (is.null(llm) || is.null(llm$model)) {
-      llm <- .ai_config_llm_settings()
-    }
-    n <- max(1L, as.integer(n_consistency)[1L])
-    # Self-consistency: N samples of column-name classification only
-    samples <- list()
-    for (s_i in seq_len(n)) {
-      r <- tryCatch(
-        .e0_llm_classify_columns(
-          cols, llm = llm, allowed = allowed,
-          temperature = if (n > 1L) temperature else NULL
-        ),
-        error = function(e) e
-      )
-      if (inherits(r, "error")) {
-        if (!length(samples)) {
-          stop(conditionMessage(r), call. = FALSE)
-        }
-        message("Ann column classify sample ", s_i, " failed: ", conditionMessage(r))
-        next
-      }
-      samples[[length(samples) + 1L]] <- r
-    }
-    vote <- .e0_majority_vote(do.call(rbind, samples), min_agreement = min_agreement)
-    classes <- vote$class
-    agreement <- vote$agreement
-    low_confidence <- vote$low_confidence
-    votes_chr <- vote$votes
-    notes <- sprintf(
-      "llm self-consistency N=%d agreement=%.2f", length(samples), agreement
+  llm <- .require_local_llm(llm = llm)
+  n <- max(1L, as.integer(n_consistency)[1L])
+  # Self-consistency: N samples of column-name classification only
+  samples <- list()
+  for (s_i in seq_len(n)) {
+    r <- tryCatch(
+      .e0_llm_classify_columns(
+        cols, llm = llm, allowed = allowed,
+        temperature = if (n > 1L) temperature else NULL
+      ),
+      error = function(e) e
     )
+    if (inherits(r, "error")) {
+      if (!length(samples)) {
+        stop(conditionMessage(r), call. = FALSE)
+      }
+      message("Ann column classify sample ", s_i, " failed: ", conditionMessage(r))
+      next
+    }
+    samples[[length(samples) + 1L]] <- r
   }
+  vote <- .e0_majority_vote(do.call(rbind, samples), min_agreement = min_agreement)
+  classes <- vote$class
+  agreement <- vote$agreement
+  low_confidence <- vote$low_confidence
+  votes_chr <- vote$votes
+  notes <- sprintf(
+    "llm self-consistency N=%d agreement=%.2f", length(samples), agreement
+  )
   if (!is.null(overrides) && length(overrides)) {
     ov <- as.character(overrides)
     names(ov) <- names(overrides)

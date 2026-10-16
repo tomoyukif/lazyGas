@@ -1,3 +1,46 @@
+#' Build a PhenotypeQuery without calling the LLM (tests / nollm scoring only).
+.offline_phenotype_query <- function(text,
+                                     tissues = NULL,
+                                     stage = NULL,
+                                     conditions = NULL,
+                                     species = NULL,
+                                     noun_phrases = NULL,
+                                     action_phrases = NULL,
+                                     words = NULL,
+                                     object = NULL,
+                                     save = FALSE) {
+  p <- lazyGas:::.phenotype_query_fallback(
+    text = text,
+    tissues = tissues,
+    stage = stage,
+    conditions = conditions,
+    species = species
+  )
+  out <- structure(
+    list(
+      trait_text = text,
+      trait_keywords = p$trait_keywords,
+      tissues = p$tissues,
+      developmental_stage = p$developmental_stage,
+      conditions = p$conditions,
+      species = p$species,
+      synonym_phrases = list(),
+      related_phrases = list(),
+      action_phrases = lazyGas:::.phenotype_query_normalize_phrase_vec(action_phrases),
+      noun_phrases = lazyGas:::.phenotype_query_normalize_phrase_vec(noun_phrases),
+      words = lazyGas:::.phenotype_query_normalize_phrase_vec(words),
+      query_id = lazyGas:::.phenotype_query_new_id(),
+      parsed_by = "fallback"
+    ),
+    class = c("PhenotypeQuery", "list")
+  )
+  out <- lazyGas:::.phenotype_query_fill_annotation_tiers(out)
+  if (isTRUE(save) && !is.null(object)) {
+    lazyGas:::.store_write_phenotype_query(object, out)
+  }
+  out
+}
+
 .skip_without_sample_gds <- function() {
   gds_fn <- system.file("extdata", "sample.gds", package = "lazyGas")
   if (!nzchar(gds_fn)) {

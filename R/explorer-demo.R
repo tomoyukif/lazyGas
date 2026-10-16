@@ -10,7 +10,6 @@
 #' @param trait_text Phenotype description for ranking.
 #' @param tissues Tissue / organ hint.
 #' @param stage Developmental stage hint.
-#' @param use_llm Ignored (kept for call compatibility).
 #'
 #' @return Invisibly, a list with \code{lg}, \code{query}, \code{ranked},
 #'   and \code{pheno_name}.
@@ -21,8 +20,7 @@ runExplorerDemo <- function(out_dir = file.path(getwd(), "demo_output", "explore
                             overwrite = TRUE,
                             trait_text = "fruit weight at maturity",
                             tissues = "fruit",
-                            stage = "maturation",
-                            use_llm = FALSE) {
+                            stage = "maturation") {
   if (!requireNamespace("GBScleanR", quietly = TRUE)) {
     stop("Package 'GBScleanR' is required.", call. = FALSE)
   }

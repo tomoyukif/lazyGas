@@ -15,6 +15,39 @@ llmHealthCheck <- function(base_url = NULL, timeout = 5) {
   isTRUE(!is.null(resp))
 }
 
+#' Require a reachable local LLM or stop
+#'
+#' Non-LLM analysis ends at [listCandidate()]. LLM entry points
+#' ([llm_report()], [phenotypeQuery()], etc.) must call this first.
+#'
+#' @param llm Optional list with \code{model}, \code{base_url}, \code{timeout}.
+#' @param model,base_url,timeout Passed to [.ai_config_llm_settings()] when
+#'   \code{llm} is incomplete.
+#' @param health_timeout Seconds for [llmHealthCheck()].
+#' @return Resolved \code{llm} settings list.
+#' @keywords internal
+.require_local_llm <- function(llm = NULL,
+                               model = NULL,
+                               base_url = NULL,
+                               timeout = NULL,
+                               health_timeout = 5) {
+  if (is.null(llm) || is.null(llm$model)) {
+    llm <- .ai_config_llm_settings(
+      model = model, base_url = base_url, timeout = timeout
+    )
+  }
+  if (!llmHealthCheck(base_url = llm$base_url, timeout = health_timeout)) {
+    stop(
+      "Local LLM is unreachable at ", llm$base_url,
+      ". Start the SSH tunnel / Ollama before calling LLM features ",
+      "(llm_report, phenotypeQuery, classifyAnnColumns, ...). ",
+      "Non-LLM analysis ends at listCandidate().",
+      call. = FALSE
+    )
+  }
+  llm
+}
+
 #' Send a chat completion request to a local Ollama server
 #'
 #' @param messages List of lists with \code{role} and \code{content}.
@@ -126,18 +159,17 @@ llmChat <- function(messages,
 #' Explain ranked phenotype candidates using a local LLM
 #'
 #' Generates a Markdown summary of the top-ranked genes using only evidence
-#' collected during ranking. When \code{use_llm = FALSE}, a template-based
-#' report is returned.
+#' collected during ranking. Requires a reachable local LLM.
 #'
 #' For Phase 1, prefer the public entry point [llm_report()], which ranks
 #' candidates, verifies claims, and saves under \code{lazygas/ai_report/}.
+#' Non-LLM analysis ends at [listCandidate()].
 #'
 #' @param rank_result Output of [rankPhenotypeCandidates()].
 #' @param query A \code{PhenotypeQuery} object (optional; inferred from
 #'   \code{rank_result$query_id} when \code{object} is given).
 #' @param object \code{LazyGas} object to load saved queries.
 #' @param top_n Number of top genes to include in the explanation.
-#' @param use_llm Use local LLM when available.
 #' @param language Response language: \code{"ja"} or \code{"en"}.
 #' @param model,base_url LLM settings passed to [llmChat()].
 #' @param timeout Request timeout in seconds (default 600).
@@ -148,7 +180,6 @@ explainPhenotypeCandidates <- function(rank_result,
                                        query = NULL,
                                        object = NULL,
                                        top_n = 10L,
-                                       use_llm = TRUE,
                                        language = c("ja", "en"),
                                        model = NULL,
                                        base_url = NULL,
@@ -170,26 +201,10 @@ explainPhenotypeCandidates <- function(rank_result,
     class(query) <- c("PhenotypeQuery", "list")
   }
 
-  llm <- .ai_config_llm_settings(model = model, base_url = base_url, timeout = timeout)
+  llm <- .require_local_llm(model = model, base_url = base_url, timeout = timeout)
   top_n <- as.integer(top_n)[1L]
   sub <- rank_result[seq_len(min(top_n, nrow(rank_result))), , drop = FALSE]
   evidence_bundle <- .phenotype_evidence_bundle(rank_result = sub)
-
-  if (!isTRUE(use_llm)) {
-    return(.explain_phenotype_template(
-      query = query,
-      evidence_bundle = evidence_bundle,
-      language = language
-    ))
-  }
-
-  if (!llmHealthCheck(base_url = llm$base_url, timeout = 5)) {
-    stop(
-      "Local LLM is unreachable at ", llm$base_url,
-      ". Start the SSH tunnel / Ollama, or set use_llm = FALSE for the template path.",
-      call. = FALSE
-    )
-  }
 
   lang_note <- if (language == "ja") {
     "回答は日本語で書いてください。"
@@ -251,24 +266,24 @@ explainPhenotypeCandidates <- function(rank_result,
 #' when that gene has an Evidence block on the same peak. Report chrome
 #' (headings, tables, CS comments) is always English. \code{language = "ja"}
 #' only translates LLM-generated per-gene prose (keywords / expression /
-#' validity) when \code{use_llm = TRUE}; technical terms and input strings
-#' stay unchanged. Ranking scores appear only in the table. PIP / distance /
-#' -log10P / SnpEff counts are written by code.
+#' validity); technical terms and input strings stay unchanged. Ranking
+#' scores appear only in the table. PIP / distance / -log10P / SnpEff counts
+#' are written by code.
+#'
+#' Requires a reachable local LLM. Non-LLM analysis ends at
+#' [listCandidate()]; call this after candidates (and credible sets) exist.
 #'
 #' @param object A \code{LazyGas} object with candidate genes.
 #' @param pheno Phenotype name or index.
 #' @param query Character phenotype description or [PhenotypeQuery]. If
-#'   \code{NULL}, uses \code{pheno} name as the query text.
+#'   \code{NULL}, uses \code{pheno} name as the query text. Character queries
+#'   are structured via [phenotypeQuery()] (LLM required).
 #' @param language \code{"en"} (default) or \code{"ja"}. \code{"ja"} requests
-#'   translation of LLM evidence prose only; chrome stays English. No
-#'   translation when \code{use_llm = FALSE}.
+#'   translation of LLM evidence prose only; chrome stays English.
 #' @param top_n Number of top genes for the report body
 #'   (default 10). Ranking itself keeps every scored gene.
 #' @param sources,weights Ranking channels. \code{finemap} is always added for
 #'   this report (weight default 0.5).
-#' @param use_llm Use local LLM for evidence prose (and optionally query parse).
-#' @param query_use_llm Pass \code{use_llm} to [phenotypeQuery()] when
-#'   \code{query} is character.
 #' @param model,base_url,timeout LLM connection (default timeout 600s).
 #' @param out_dir Optional report directory override (default [aiReportDir()]).
 #' @param rank_result Optional precomputed [rankPhenotypeCandidates()] output,
@@ -279,7 +294,6 @@ explainPhenotypeCandidates <- function(rank_result,
 #'   \code{NULL}, candidates for the requested peaks are ranked with
 #'   peak-local scores via [rankPhenotypeCandidates()]; default \code{NULL}
 #'   uses the top five peaks by lead \code{negLog10P}.
-#' @param use_llm_relevance Annotation LLM relevance during ranking.
 #' @param download_tenor Download missing TENOR expression CSVs.
 #' @param candidate Optional candidate \code{data.frame} override (must include
 #'   \code{Gene_ID} / peak columns as produced by \code{listCandidate}). When
@@ -324,15 +338,12 @@ llm_report <- function(object,
                        top_n = 10L,
                        sources = phase1DefaultSources(),
                        weights = phase1DefaultWeights(),
-                       use_llm = TRUE,
-                       query_use_llm = TRUE,
                        model = NULL,
                        base_url = NULL,
                        timeout = NULL,
                        out_dir = NULL,
                        rank_result = NULL,
                        peak_id = NULL,
-                       use_llm_relevance = NULL,
                        download_tenor = TRUE,
                        candidate = NULL,
                        gff = NULL,
@@ -384,7 +395,7 @@ llm_report <- function(object,
   }
 
   pheno_name <- .determine_phenotype_name(object = object, pheno = pheno)
-  llm <- .ai_config_llm_settings(model = model, base_url = base_url, timeout = timeout)
+  llm <- .require_local_llm(model = model, base_url = base_url, timeout = timeout)
   sw <- .report_sources_with_finemap(sources = sources, weights = weights)
   sources <- sw$sources
   weights <- sw$weights
@@ -395,7 +406,6 @@ llm_report <- function(object,
   if (is.character(query)) {
     query <- phenotypeQuery(
       text = query,
-      use_llm = isTRUE(query_use_llm) && isTRUE(use_llm),
       llm_model = llm$model,
       llm_base_url = llm$base_url,
       llm_timeout = llm$timeout,
@@ -453,12 +463,7 @@ llm_report <- function(object,
       sources = sources,
       weights = weights,
       save = FALSE,
-      use_llm_relevance = use_llm_relevance,
       download_tenor = download_tenor,
-      query_use_llm = FALSE,
-      llm_model = llm$model,
-      llm_base_url = llm$base_url,
-      llm_timeout = llm$timeout,
       gff = gff
     )
     rank_args <- c(rank_args, extra_rank)
@@ -737,7 +742,6 @@ llm_report <- function(object,
         trait_text = query$trait_text %||% query$text %||% pheno_name,
         keyword_hits_by_gene = kw_hits,
         peak_id = pid,
-        use_llm = use_llm,
         llm = llm,
         resolution = resolution,
         top_n = e_top,
@@ -770,7 +774,6 @@ llm_report <- function(object,
         query = query,
         top_n = top_n,
         language = language,
-        use_llm = use_llm,
         llm = llm,
         e_run = e_run,
         reinterpret_peak = reinterpret_peak,
@@ -828,7 +831,6 @@ llm_report <- function(object,
       top_n = as.integer(top_n)[1L],
       sources = sources,
       weights = as.list(weights),
-      use_llm = isTRUE(use_llm),
       model = llm$model,
       base_url = llm$base_url,
       created_at = stamp,
@@ -879,7 +881,6 @@ llm_report <- function(object,
         row_z_warning = z_warn,
         row_sd_z_warn_lo = e_cfg$row_sd_z_warn_lo %||% 0.8,
         row_sd_z_warn_hi = e_cfg$row_sd_z_warn_hi %||% 1.2,
-        use_llm = isTRUE(use_llm),
         model = llm$model,
         report_file = basename(report_path),
         b5_failures = as.list(names(e_b5_all)),
@@ -1342,14 +1343,13 @@ llm_report <- function(object,
 #'
 #' Unlike [explainPhenotypeCandidates()], this function responds to a specific
 #' user question (e.g. gene comparison) instead of dumping a full evidence
-#' report. Uses a local LLM when available; otherwise a rule-based answer.
+#' report. Requires a reachable local LLM.
 #'
 #' @param rank_result Output of [rankPhenotypeCandidates()].
 #' @param question User question (character).
 #' @param query Optional \code{PhenotypeQuery} object.
 #' @param object Optional \code{LazyGas} object to load saved queries.
 #' @param top_n Number of ranked genes to include as context.
-#' @param use_llm Use local LLM when available.
 #' @param language \code{"ja"} or \code{"en"}.
 #' @param model,base_url LLM settings.
 #' @param chat_history Optional prior chat messages (list of \code{role}/\code{content}).
@@ -1361,7 +1361,6 @@ answerPhenotypeQuestion <- function(rank_result,
                                     query = NULL,
                                     object = NULL,
                                     top_n = 10L,
-                                    use_llm = TRUE,
                                     language = c("ja", "en"),
                                     model = NULL,
                                     base_url = NULL,
@@ -1388,85 +1387,66 @@ answerPhenotypeQuestion <- function(rank_result,
     class(query) <- c("PhenotypeQuery", "list")
   }
 
+  llm <- .require_local_llm(model = model, base_url = base_url)
   top_n <- as.integer(top_n)[1L]
   sub <- rank_result[seq_len(min(top_n, nrow(rank_result))), , drop = FALSE]
   evidence_bundle <- .phenotype_evidence_bundle(rank_result = sub)
 
-  if (isTRUE(use_llm) && llmHealthCheck(base_url = base_url, timeout = 5)) {
-    lang_note <- if (language == "ja") {
-      paste(
-        "ユーザーの質問に直接答えてください。",
-        "全文レポートや箇条書きの証拠ダンプは不要です。",
-        "比較質問なら結論を最初に述べ、根拠を短く説明してください。",
-        "日本語で回答してください。"
-      )
-    } else {
-      paste(
-        "Answer the user's question directly.",
-        "Do not dump a full evidence report.",
-        "For comparison questions, state the conclusion first, then brief reasons.",
-        "Write in English."
-      )
-    }
-
-    messages <- list(
-      list(
-        role = "system",
-        content = paste(
-          "You are a plant genetics assistant.",
-          "Use ONLY the JSON evidence provided.",
-          "Do not recommend genes not in the list.",
-          lang_note
-        )
-      )
+  lang_note <- if (language == "ja") {
+    paste(
+      "ユーザーの質問に直接答えてください。",
+      "全文レポートや箇条書きの証拠ダンプは不要です。",
+      "比較質問なら結論を最初に述べ、根拠を短く説明してください。",
+      "日本語で回答してください。"
     )
-    if (!is.null(chat_history) && length(chat_history)) {
-      for (msg in chat_history) {
-        if (!is.null(msg$role) && !is.null(msg$content) && nzchar(msg$content)) {
-          messages[[length(messages) + 1L]] <- list(
-            role = msg$role,
-            content = as.character(msg$content)
-          )
-        }
-      }
-    }
-    messages[[length(messages) + 1L]] <- list(
-      role = "user",
-      content = jsonlite::toJSON(
-        list(
-          question = question,
-          phenotype_query = unclass(query),
-          ranked_genes = evidence_bundle
-        ),
-        auto_unbox = TRUE,
-        pretty = TRUE
-      )
+  } else {
+    paste(
+      "Answer the user's question directly.",
+      "Do not dump a full evidence report.",
+      "For comparison questions, state the conclusion first, then brief reasons.",
+      "Write in English."
     )
-
-    return(tryCatch(
-      llmChat(
-        messages = messages,
-        model = model,
-        base_url = base_url,
-        timeout = 180
-      ),
-      error = function(e) {
-        warning("LLM answer failed; using rule-based reply.", call. = FALSE)
-        .answer_phenotype_question_rules(
-          question = question,
-          query = query,
-          evidence_bundle = evidence_bundle,
-          language = language
-        )
-      }
-    ))
   }
 
-  .answer_phenotype_question_rules(
-    question = question,
-    query = query,
-    evidence_bundle = evidence_bundle,
-    language = language
+  messages <- list(
+    list(
+      role = "system",
+      content = paste(
+        "You are a plant genetics assistant.",
+        "Use ONLY the JSON evidence provided.",
+        "Do not recommend genes not in the list.",
+        lang_note
+      )
+    )
+  )
+  if (!is.null(chat_history) && length(chat_history)) {
+    for (msg in chat_history) {
+      if (!is.null(msg$role) && !is.null(msg$content) && nzchar(msg$content)) {
+        messages[[length(messages) + 1L]] <- list(
+          role = msg$role,
+          content = as.character(msg$content)
+        )
+      }
+    }
+  }
+  messages[[length(messages) + 1L]] <- list(
+    role = "user",
+    content = jsonlite::toJSON(
+      list(
+        question = question,
+        phenotype_query = unclass(query),
+        ranked_genes = evidence_bundle
+      ),
+      auto_unbox = TRUE,
+      pretty = TRUE
+    )
+  )
+
+  llmChat(
+    messages = messages,
+    model = llm$model,
+    base_url = llm$base_url,
+    timeout = llm$timeout %||% 180
   )
 }
 
@@ -1507,250 +1487,6 @@ answerPhenotypeQuestion <- function(rank_result,
       evidence = ev
     )
   })
-}
-
-.is_compare_question <- function(question) {
-  q <- tolower(question)
-  grepl(
-    "どちら|どっち|より|比較|信頼|おすすめ|上位|強い|弱い|which|more reliable|better candidate|compare|versus|\\bvs\\b",
-    q,
-    perl = TRUE
-  )
-}
-
-.is_ranking_question <- function(question) {
-  q <- tolower(question)
-  grepl(
-    "なぜ|理由|why|how come|rank|ランク|スコア|根拠",
-    q,
-    perl = TRUE
-  )
-}
-
-.evidence_snippet_text <- function(item, source) {
-  block <- item$evidence[[source]]
-  if (is.null(block) || !length(block$snippets)) {
-    return(character())
-  }
-  as.character(unlist(block$snippets))
-}
-
-.answer_phenotype_question_rules <- function(question,
-                                            query,
-                                            evidence_bundle,
-                                            language) {
-  if (!length(evidence_bundle)) {
-    return(if (language == "ja") {
-      "候補遺伝子データがありません。先に Rank candidates を実行してください。"
-    } else {
-      "No ranked genes available. Run Rank candidates first."
-    })
-  }
-
-  if (.is_compare_question(question)) {
-    return(.answer_compare_genes(
-      evidence_bundle = evidence_bundle,
-      query = query,
-      language = language
-    ))
-  }
-
-  if (.is_ranking_question(question)) {
-    return(.answer_ranking_rationale(
-      query = query,
-      evidence_bundle = evidence_bundle,
-      language = language
-    ))
-  }
-
-  top <- evidence_bundle[[1L]]
-  if (language == "ja") {
-    paste0(
-      "ご質問「", question, "」について:\n",
-      "現在のランキング1位は **", top$Gene_ID, "**（総合スコア ",
-      sprintf("%.3f", top$composite_score), "）です。",
-      "比較の質問には「どちらがより信頼できる？」のように聞いてください。"
-    )
-  } else {
-    paste0(
-      "Regarding your question \"", question, "\":\n",
-      "The top-ranked gene is **", top$Gene_ID, "** (composite score ",
-      sprintf("%.3f", top$composite_score), ").",
-      " For comparisons, try asking which gene is more reliable."
-    )
-  }
-}
-
-.answer_compare_genes <- function(evidence_bundle, language, query = NULL) {
-  if (length(evidence_bundle) < 2L) {
-    g <- evidence_bundle[[1L]]
-    if (language == "ja") {
-      return(paste0(
-        "比較対象は **", g$Gene_ID, "** のみです（総合スコア ",
-        sprintf("%.3f", g$composite_score), "）。他候補がランキングに含まれていません。"
-      ))
-    }
-    return(paste0(
-      "Only **", g$Gene_ID, "** is available (composite ",
-      sprintf("%.3f", g$composite_score), ")."
-    ))
-  }
-
-  a <- evidence_bundle[[1L]]
-  b <- evidence_bundle[[2L]]
-  winner <- if (a$composite_score >= b$composite_score) a else b
-  loser <- if (identical(winner, a)) b else a
-
-  reasons <- character()
-  if (language == "ja") {
-    if (winner$scores$annotation > loser$scores$annotation + 0.05) {
-      ann_w <- paste(.evidence_snippet_text(winner, "annotation"), collapse = " ")
-      trait <- if (!is.null(query$trait_text)) query$trait_text else "表現型"
-      reasons <- c(
-        reasons,
-        paste0(
-          "- **機能アノテーション**: ", winner$Gene_ID, " の方が「", trait,
-          "」に一致",
-          if (nzchar(ann_w)) paste0("（", ann_w, "）") else ""
-        )
-      )
-    }
-    if (!is.na(winner$dist2peak) && !is.na(loser$dist2peak)) {
-      reasons <- c(
-        reasons,
-        paste0(
-          "- **GWAS 位置**: ", winner$Gene_ID, " dist2peak=",
-          format(winner$dist2peak, big.mark = ","), " bp vs ",
-          loser$Gene_ID, " ", format(loser$dist2peak, big.mark = ","), " bp"
-        )
-      )
-    } else if (!is.na(winner$negLog10P)) {
-      reasons <- c(
-        reasons,
-        paste0(
-          "- **GWAS**: negLog10P ", sprintf("%.2f", winner$negLog10P),
-          " vs ", sprintf("%.2f", loser$negLog10P)
-        )
-      )
-    }
-    if (winner$scores$expression > loser$scores$expression + 0.01) {
-      expr_w <- paste(.evidence_snippet_text(winner, "expression"), collapse = "; ")
-      expr_l <- paste(.evidence_snippet_text(loser, "expression"), collapse = "; ")
-      reasons <- c(
-        reasons,
-        paste0("- **発現**: ", winner$Gene_ID, " — ", expr_w, " / ", loser$Gene_ID, " — ", expr_l)
-      )
-    }
-    if (winner$scores$ortholog > loser$scores$ortholog + 0.01) {
-      ortho_w <- paste(.evidence_snippet_text(winner, "ortholog"), collapse = ", ")
-      ortho_l <- paste(.evidence_snippet_text(loser, "ortholog"), collapse = ", ")
-      reasons <- c(
-        reasons,
-        paste0("- **オルソログ**: ", winner$Gene_ID, " (", ortho_w, ") vs ",
-               loser$Gene_ID, " (", ortho_l, ")")
-      )
-    }
-    if (winner$scores$literature > 0 && loser$scores$literature > 0) {
-      reasons <- c(
-        reasons,
-        "- **文献**: 両遺伝子とも汎用的な PubMed ヒットが付いており、候補判断への寄与は限定的です"
-      )
-    }
-
-    hdr <- paste0(
-      "**", winner$Gene_ID, "** の方が候補としてより信頼できます（総合スコア ",
-      sprintf("%.3f", winner$composite_score), " vs ",
-      sprintf("%.3f", loser$composite_score), "）。\n\n",
-      if (length(reasons)) "主な理由:\n" else "",
-      paste(reasons, collapse = "\n")
-    )
-    return(hdr)
-  }
-
-  # English
-  if (winner$scores$annotation > loser$scores$annotation + 0.05) {
-    reasons <- c(reasons, paste0(
-      "- **Annotation**: ", winner$Gene_ID, " matches the phenotype query better."
-    ))
-  }
-  if (!is.na(winner$negLog10P)) {
-    reasons <- c(reasons, paste0(
-      "- **GWAS**: negLog10P ", sprintf("%.2f", winner$negLog10P),
-      " vs ", sprintf("%.2f", loser$negLog10P)
-    ))
-  }
-  if (winner$scores$ortholog > loser$scores$ortholog + 0.01) {
-    reasons <- c(reasons, paste0(
-      "- **Ortholog**: ", winner$Gene_ID, " has a stronger ortholog score."
-    ))
-  }
-  paste0(
-    "**", winner$Gene_ID, "** is the more reliable candidate (composite ",
-    sprintf("%.3f", winner$composite_score), " vs ",
-    sprintf("%.3f", loser$composite_score), ").\n\n",
-    if (length(reasons)) paste(paste(reasons, collapse = "\n")) else ""
-  )
-}
-
-.answer_ranking_rationale <- function(query, evidence_bundle, language) {
-  top <- evidence_bundle[[1L]]
-  lines <- character()
-  if (language == "ja") {
-    lines <- c(
-      lines,
-      paste0("**", top$Gene_ID, "** が1位なのは、総合スコア（",
-             sprintf("%.3f", top$composite_score), "）が最も高いためです。")
-    )
-    if (top$scores$annotation > 0) {
-      ann <- paste(.evidence_snippet_text(top, "annotation"), collapse = " ")
-      lines <- c(lines, paste0("- アノテーション: ", ann))
-    }
-    if (!is.na(top$negLog10P)) {
-      lines <- c(lines, paste0("- GWAS 有意性: negLog10P = ", sprintf("%.2f", top$negLog10P)))
-    }
-    return(paste(lines, collapse = "\n"))
-  }
-  paste0(
-    "**", top$Gene_ID, "** ranks first with composite score ",
-    sprintf("%.3f", top$composite_score), "."
-  )
-}
-
-.explain_phenotype_template <- function(query, evidence_bundle, language) {
-  hdr <- if (language == "ja") {
-    paste0("## 表現型探索結果: ", query$trait_text, "\n\n")
-  } else {
-    paste0("## Phenotype exploration: ", query$trait_text, "\n\n")
-  }
-
-  lines <- character()
-  for (item in evidence_bundle) {
-    title <- if (language == "ja") {
-      sprintf("### %d. %s (総合スコア %.3f)", item$rank, item$Gene_ID, item$composite_score)
-    } else {
-      sprintf("### %d. %s (composite %.3f)", item$rank, item$Gene_ID, item$composite_score)
-    }
-    lines <- c(lines, title)
-
-    ev <- item$evidence
-    for (src in names(ev)) {
-      block <- ev[[src]]
-      if (is.null(block) || !length(block$snippets)) {
-        next
-      }
-      snip <- block$snippets
-      if (length(snip) > 3L) {
-        snip <- snip[seq_len(3L)]
-      }
-      lines <- c(
-        lines,
-        sprintf("- **%s** (score %.2f): %s", src, block$score %||% 0, paste(snip, collapse = "; "))
-      )
-    }
-    lines <- c(lines, "")
-  }
-
-  paste0(hdr, paste(lines, collapse = "\n"))
 }
 
 .llm_model <- function(model) {

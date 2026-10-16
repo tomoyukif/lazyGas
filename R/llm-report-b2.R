@@ -831,25 +831,20 @@
 .report_evidence_html <- function(rank_sub,
                                   query,
                                   language = "en",
-                                  use_llm = FALSE,
                                   llm = NULL,
                                   selection_map = NULL) {
   ui <- .report_i18n(language)
   if (!nrow(rank_sub)) {
     return(paste0("<p>", .report_escape_html("(no genes)"), "</p>\n"))
   }
+  llm <- .require_local_llm(llm = llm)
 
-  prose_map <- list()
-  llm_ok <- isTRUE(use_llm) && !is.null(llm) &&
-    llmHealthCheck(base_url = llm$base_url, timeout = 5)
-  if (llm_ok) {
-    prose_map <- .report_llm_evidence_prose(rank_sub, query = query, llm = llm)
-  }
+  prose_map <- .report_llm_evidence_prose(rank_sub, query = query, llm = llm)
   if (is.null(prose_map)) {
     prose_map <- list()
   }
 
-  # Fill missing genes with templates (English)
+  # Fill missing fields with coded templates (English)
   for (i in seq_len(nrow(rank_sub))) {
     gid <- as.character(rank_sub$Gene_ID[i])
     facts <- .report_gene_fact_blocks(rank_sub[i, , drop = FALSE], language = "en")
@@ -872,7 +867,7 @@
     }
   }
 
-  if (identical(language, "ja") && isTRUE(use_llm) && llm_ok) {
+  if (identical(language, "ja")) {
     prose_map <- .report_translate_prose_ja(prose_map, llm = llm)
   }
 
@@ -986,7 +981,6 @@
                                       query,
                                       top_n,
                                       language = "en",
-                                      use_llm = FALSE,
                                       llm = NULL,
                                       e_run = NULL,
                                       reinterpret_peak = NULL,
@@ -1053,7 +1047,6 @@
       rank_sub = evidence_src,
       query = query,
       language = language,
-      use_llm = use_llm,
       llm = llm,
       selection_map = selection_map
     )
@@ -1085,7 +1078,7 @@
       reinterpret_peak = reinterpret_peak,
       claim_table = if (!is.null(e_run)) e_run$claim_table else NULL
     )
-    deb <- runPeakDebateV1(deb, use_llm = use_llm, llm = llm)
+    deb <- runPeakDebateV1(deb, llm = llm)
     debate_html <- formatPeakDebateHtml(deb)
     if (!is.null(e_run)) {
       e_run$debate <- deb

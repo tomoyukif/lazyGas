@@ -127,7 +127,7 @@ test_that("geneSetForReport unions champions", {
     Description = c("regulates flowering", "flowering time", "other"),
     stringsAsFactors = FALSE
   )
-  q <- phenotypeQuery("flowering", use_llm = FALSE, noun_phrases = "flowering time")
+  q <- .offline_phenotype_query("flowering", noun_phrases = "flowering time")
   ri <- reinterpretPeakCandidates(
     ranked,
     query = q,

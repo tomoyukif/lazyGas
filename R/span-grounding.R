@@ -4,7 +4,7 @@
 # Contract
 # - Free-description cells are split into sentence-ish candidate spans
 #   (S1, S2, ... by position). Candidates are recorded in the E1 payload even
-#   when use_llm = FALSE.
+#   even before LLM claims are produced.
 # - When the LLM structures claims, each claim must quote a verbatim substring
 #   (after case / punctuation / whitespace normalization) of one candidate span.
 #   Claims whose quote is missing from the original text are discarded.

@@ -621,7 +621,7 @@ print.PeakReinterpretation <- function(x, ...) {
     return(query)
   }
   if (is.character(query) && nzchar(trimws(query[1L]))) {
-    return(phenotypeQuery(text = query[1L], use_llm = FALSE, save = FALSE))
+    return(phenotypeQuery(text = query[1L], save = FALSE))
   }
   pr <- attr(ranked, "phenotypeRank")
   qid <- pr$query_id %||% NULL

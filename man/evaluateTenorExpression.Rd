@@ -10,7 +10,6 @@ evaluateTenorExpression(
   object = NULL,
   out_dir = NULL,
   download_if_missing = TRUE,
-  use_llm = FALSE,
   ...
 )
 }
@@ -23,8 +22,6 @@ evaluateTenorExpression(
 \item{object, out_dir}{Cache location (see \code{\link[=tenorCacheDir]{tenorCacheDir()}}).}
 
 \item{download_if_missing}{Call \code{\link[=downloadTenorExpression]{downloadTenorExpression()}} when CSV absent.}
-
-\item{use_llm}{Reserved for Phase 1 LLM tissue relevance (not yet applied).}
 
 \item{...}{Passed to \code{\link[=downloadTenorExpression]{downloadTenorExpression()}} when downloading.}
 }
@@ -47,6 +44,4 @@ where presence is 1 if any matched TPM > 0.
 \item If no keyword match, fall back to a weak score from genome-wide
 max TPM (\code{min(1, log1p(max_tpm) / log1p(50))}).
 }
-LLM-based tissue/phenotype relevance can be layered later via
-\code{use_llm = TRUE} (currently ignored with a message).
 }

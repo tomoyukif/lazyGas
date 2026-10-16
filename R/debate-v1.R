@@ -90,33 +90,24 @@ buildPeakDebateV1 <- function(rank_peak,
 
 #' Run peak debate v1 LLM round-trip (recommend → critique → judge)
 #'
-#' When \code{use_llm = FALSE} or \code{llm} is missing, fills deferred
-#' placeholders (no network). When LLM is on, calls [llmChat()] three times
-#' and checks judge grounding (M10).
+#' Requires LLM settings. Calls [llmChat()] three times and checks judge
+#' grounding (M10).
 #'
 #' @param packet Output of [buildPeakDebateV1()].
-#' @param use_llm Logical.
 #' @param llm List with \code{model}, \code{base_url}, optional \code{timeout}.
 #' @return \code{packet} with \code{recommend_text}, \code{critique_text},
 #'   \code{judge_text}, \code{grounding}, \code{llm_ran}, \code{llm_calls}.
 #' @export
-runPeakDebateV1 <- function(packet, use_llm = FALSE, llm = NULL) {
+runPeakDebateV1 <- function(packet, llm) {
   if (is.null(packet) || !isTRUE(packet$ok)) {
     return(packet)
   }
-  empty <- function(role) {
-    sprintf("(debate %s deferred: use_llm=FALSE or LLM unavailable)", role)
-  }
-  if (!isTRUE(use_llm) || is.null(llm) || is.null(llm$model)) {
-    packet$recommend_text <- empty("recommend")
-    packet$critique_text <- empty("critique")
-    packet$judge_text <- empty("judge")
-    packet$grounding <- debateJudgeGroundingViolations(
-      packet$judge_text, packet$code_facts
+  if (is.null(llm) || is.null(llm$model)) {
+    stop(
+      "runPeakDebateV1 requires llm settings (model / base_url). ",
+      "Non-LLM analysis ends at listCandidate().",
+      call. = FALSE
     )
-    packet$llm_ran <- FALSE
-    packet$llm_calls <- 0L
-    return(packet)
   }
 
   extract_text <- function(raw) {
@@ -158,10 +149,10 @@ runPeakDebateV1 <- function(packet, use_llm = FALSE, llm = NULL) {
   n_calls <- n_calls + 1L
   rec_txt <- extract_text(rec_raw)
   if (inherits(rec_raw, "error") || is.na(rec_txt) || !nzchar(rec_txt)) {
-    rec_txt <- paste0(
-      "(debate recommend failed: ",
+    stop(
+      "debate recommend failed: ",
       if (inherits(rec_raw, "error")) conditionMessage(rec_raw) else "empty",
-      ")"
+      call. = FALSE
     )
   }
   packet$recommend_text <- rec_txt
@@ -173,10 +164,10 @@ runPeakDebateV1 <- function(packet, use_llm = FALSE, llm = NULL) {
   n_calls <- n_calls + 1L
   cri_txt <- extract_text(cri_raw)
   if (inherits(cri_raw, "error") || is.na(cri_txt) || !nzchar(cri_txt)) {
-    cri_txt <- paste0(
-      "(debate critique failed: ",
+    stop(
+      "debate critique failed: ",
       if (inherits(cri_raw, "error")) conditionMessage(cri_raw) else "empty",
-      ")"
+      call. = FALSE
     )
   }
   packet$critique_text <- cri_txt
@@ -191,10 +182,10 @@ runPeakDebateV1 <- function(packet, use_llm = FALSE, llm = NULL) {
   n_calls <- n_calls + 1L
   jud_txt <- extract_text(jud_raw)
   if (inherits(jud_raw, "error") || is.na(jud_txt) || !nzchar(jud_txt)) {
-    jud_txt <- paste0(
-      "(debate judge failed: ",
+    stop(
+      "debate judge failed: ",
       if (inherits(jud_raw, "error")) conditionMessage(jud_raw) else "empty",
-      ")"
+      call. = FALSE
     )
   }
   packet$judge_text <- jud_txt

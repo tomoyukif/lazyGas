@@ -47,9 +47,19 @@ test_that("A1 TRUE normalize drops species and gene symbols", {
   expect_false("leaf" %in% out$trait_keywords)
 })
 
-test_that("A1 FALSE path leaves synonym/related empty", {
+test_that("phenotypeQuery errors when the local LLM is unreachable", {
   skip_if_not_installed("lazyGas")
-  q <- phenotypeQuery("amylose content", use_llm = FALSE)
+  testthat::local_mocked_bindings(
+    llmHealthCheck = function(...) FALSE,
+    .package = "lazyGas"
+  )
+  expect_error(phenotypeQuery("amylose content"), "unreachable")
+})
+
+test_that("fallback query helper leaves synonym/related empty", {
+  skip_if_not_installed("lazyGas")
+  q <- .offline_phenotype_query("amylose content")
+  expect_s3_class(q, "PhenotypeQuery")
   expect_equal(q$parsed_by, "fallback")
   expect_equal(q$synonym_phrases, list())
   expect_equal(q$related_phrases, list())
@@ -168,32 +178,12 @@ test_that("A5 skeleton: Waxy related hit; HESO1/NAL1 no related; gene scrub", {
   expect_true("leaf width" %in% nal_det$matched_keywords)
 
   # FALSE path: no related in evidence
-  false_q <- phenotypeQuery("amylose content", use_llm = FALSE)
+  false_q <- .offline_phenotype_query("amylose content")
   false_det <- lazyGas:::.annotation_keyword_family_details(
     text = waxy_ann,
     query = false_q
   )[[1L]]
   expect_equal(false_det$matched_related, list())
-})
-
-test_that("fallback query forces llm relevance off in annotation batch", {
-  skip_if_not_installed("lazyGas")
-  cand <- data.frame(
-    Gene_ID = "g1",
-    Description = "fruit weight development",
-    stringsAsFactors = FALSE
-  )
-  q <- phenotypeQuery("fruit weight", use_llm = FALSE)
-  out <- lazyGas:::.evidence_annotation_batch(
-    gene_ids = "g1",
-    candidate = cand,
-    query = q,
-    search_text = "fruit weight",
-    use_keyword = TRUE,
-    use_llm_relevance = TRUE
-  )
-  expect_equal(out$g1$details$llm_relevance_score, 0)
-  expect_true(out$g1$details$keyword_score > 0)
 })
 
 test_that("A2 linked phrase cap is 20", {

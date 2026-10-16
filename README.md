@@ -264,6 +264,11 @@ continuous traits).
 
 ### AI HTML report (`llm_report`, Phase 2 E path)
 
+**Workflow:** finish the without-LLM pipeline through `listCandidate()` (and
+credible sets as needed), then call `llm_report()`. There is no `use_llm`
+flag — LLM entry points require a reachable local Ollama and **error** if it
+is down. Non-LLM analysis ends at `listCandidate()`.
+
 `llm_report()` ranks candidates and writes a fixed-skeleton HTML report with
 per-source LLM evidence. Call `writeLazyGasExploreConfig(work_dir, ...)` first;
 `work_dir` (with `config.yaml`, including `mapping_mode`) is **required**.
@@ -277,7 +282,7 @@ per-source LLM evidence. Call `writeLazyGasExploreConfig(work_dir, ...)` first;
 | Credible sets for reported peaks | Yes | Fine-map channel; run `runFineMapping()` (or equivalent) beforehand |
 | `work_dir` + explore `config.yaml` | Yes | E working directory (`mapping_mode` = `gwas` or `qtl`) |
 | Candidate table | From store or `candidate=` | Gene_ID list for the phenotype / peaks |
-| Local LLM (agentic branch) | Yes for prose path | Health-checked Ollama endpoint |
+| Local LLM (Ollama) | **Yes** | Health-checked at entry; unreachable → `stop()` |
 
 #### Optional E inputs
 

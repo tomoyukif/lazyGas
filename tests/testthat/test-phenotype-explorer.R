@@ -40,13 +40,12 @@ make_test_candidate <- function() {
   )
 }
 
-test_that("phenotypeQuery builds structured query without LLM", {
+test_that("offline PhenotypeQuery builds structured query without LLM", {
   skip_if_not_installed("lazyGas")
-  q <- phenotypeQuery(
+  q <- .offline_phenotype_query(
     "fruit weight at maturity",
     tissues = "fruit",
-    stage = "maturation",
-    use_llm = FALSE
+    stage = "maturation"
   )
   expect_s3_class(q, "PhenotypeQuery")
   expect_true(nzchar(q$query_id))
@@ -59,6 +58,18 @@ test_that("phenotypeQuery builds structured query without LLM", {
   expect_output(print(q), "parsed_by: fallback")
 })
 
+test_that("phenotypeQuery errors when local LLM is unreachable", {
+  skip_if_not_installed("lazyGas")
+  testthat::local_mocked_bindings(
+    llmHealthCheck = function(...) FALSE,
+    .package = "lazyGas"
+  )
+  expect_error(
+    phenotypeQuery("fruit weight", llm_base_url = "http://127.0.0.1:9"),
+    "Local LLM is unreachable"
+  )
+})
+
 test_that("phenotypeQuery round-trips through store without print error", {
   skip_if_not_installed("lazyGas")
   skip_if_not_installed("GBScleanR")
@@ -68,11 +79,10 @@ test_that("phenotypeQuery round-trips through store without print error", {
   res <- .run_sample_pipeline(pheno_name = "explorer_pq")
   on.exit(.close_lg(res$lg), add = TRUE)
 
-  q <- phenotypeQuery(
+  q <- .offline_phenotype_query(
     "fruit weight at maturity",
     tissues = "fruit",
     stage = "maturation",
-    use_llm = FALSE,
     object = res$lg,
     save = TRUE
   )
@@ -98,10 +108,9 @@ test_that("rankPhenotypeCandidates ranks demo candidates", {
   res <- .run_sample_pipeline(pheno_name = "explorer_trait")
   on.exit(.close_lg(res$lg), add = TRUE)
 
-  q <- phenotypeQuery(
+  q <- .offline_phenotype_query(
     "fruit weight development",
     tissues = "fruit",
-    use_llm = FALSE,
     object = res$lg,
     save = FALSE
   )
@@ -173,10 +182,9 @@ test_that("rankPhenotypeCandidates ranks demo candidates", {
 test_that("collectGeneEvidence returns annotation scores", {
   skip_if_not_installed("lazyGas")
   cand <- make_test_candidate()
-  q <- phenotypeQuery(
+  q <- .offline_phenotype_query(
     "fruit weight",
     tissues = "fruit",
-    use_llm = FALSE,
     noun_phrases = "fruit weight",
     words = c("fruit", "weight")
   )
@@ -205,7 +213,7 @@ test_that("annotation tier prefers action over noun over word", {
     ),
     stringsAsFactors = FALSE
   )
-  q <- phenotypeQuery(
+  q <- .offline_phenotype_query(
     "flowering",
     action_phrases = "regulates flowering",
     noun_phrases = "flowering time",
@@ -238,7 +246,7 @@ test_that("network literature/ortholog scores are 1 or 0", {
     to = c("fruit", "weight"),
     stringsAsFactors = FALSE
   )
-  q <- phenotypeQuery("fruit weight", tissues = "fruit", words = "fruit")
+  q <- .offline_phenotype_query("fruit weight", tissues = "fruit", words = "fruit")
   ev <- collectGeneEvidence(
     gene_ids = cand$Gene_ID,
     query = q,
@@ -263,7 +271,12 @@ test_that("phenotype query list via lazyData", {
   res <- .run_sample_pipeline(pheno_name = "pq_store_trait")
   on.exit(.close_lg(res$lg), add = TRUE)
 
-  q <- phenotypeQuery("root development", tissues = "root", object = res$lg, save = TRUE)
+  q <- .offline_phenotype_query(
+    "root development",
+    tissues = "root",
+    object = res$lg,
+    save = TRUE
+  )
   ids <- lazyData(res$lg, dataset = "phenotype_query")
   expect_true(q$query_id %in% ids)
   q2 <- lazyData(res$lg, dataset = "phenotype_query", kind = q$query_id)

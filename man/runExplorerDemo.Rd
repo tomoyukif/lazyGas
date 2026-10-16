@@ -9,8 +9,7 @@ runExplorerDemo(
   overwrite = TRUE,
   trait_text = "fruit weight at maturity",
   tissues = "fruit",
-  stage = "maturation",
-  use_llm = FALSE
+  stage = "maturation"
 )
 }
 \arguments{
@@ -23,8 +22,6 @@ runExplorerDemo(
 \item{tissues}{Tissue / organ hint.}
 
 \item{stage}{Developmental stage hint.}
-
-\item{use_llm}{Ignored (kept for call compatibility).}
 }
 \value{
 Invisibly, a list with \code{lg}, \code{query}, \code{ranked},

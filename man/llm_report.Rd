@@ -12,15 +12,12 @@ llm_report(
   top_n = 10L,
   sources = phase1DefaultSources(),
   weights = phase1DefaultWeights(),
-  use_llm = TRUE,
-  query_use_llm = TRUE,
   model = NULL,
   base_url = NULL,
   timeout = NULL,
   out_dir = NULL,
   rank_result = NULL,
   peak_id = NULL,
-  use_llm_relevance = NULL,
   download_tenor = TRUE,
   candidate = NULL,
   gff = NULL,
@@ -42,22 +39,17 @@ llm_report(
 \item{pheno}{Phenotype name or index.}
 
 \item{query}{Character phenotype description or \link{PhenotypeQuery}. If
-\code{NULL}, uses \code{pheno} name as the query text.}
+\code{NULL}, uses \code{pheno} name as the query text. Character queries
+are structured via \code{\link[=phenotypeQuery]{phenotypeQuery()}} (LLM required).}
 
 \item{language}{\code{"en"} (default) or \code{"ja"}. \code{"ja"} requests
-translation of LLM evidence prose only; chrome stays English. No
-translation when \code{use_llm = FALSE}.}
+translation of LLM evidence prose only; chrome stays English.}
 
 \item{top_n}{Number of top genes for the report body
 (default 10). Ranking itself keeps every scored gene.}
 
 \item{sources, weights}{Ranking channels. \code{finemap} is always added for
 this report (weight default 0.5).}
-
-\item{use_llm}{Use local LLM for evidence prose (and optionally query parse).}
-
-\item{query_use_llm}{Pass \code{use_llm} to \code{\link[=phenotypeQuery]{phenotypeQuery()}} when
-\code{query} is character.}
 
 \item{model, base_url, timeout}{LLM connection (default timeout 600s).}
 
@@ -72,8 +64,6 @@ SnpEff is optional).}
 \code{NULL}, candidates for the requested peaks are ranked with
 peak-local scores via \code{\link[=rankPhenotypeCandidates]{rankPhenotypeCandidates()}}; default \code{NULL}
 uses the top five peaks by lead \code{negLog10P}.}
-
-\item{use_llm_relevance}{Annotation LLM relevance during ranking.}
 
 \item{download_tenor}{Download missing TENOR expression CSVs.}
 
@@ -132,9 +122,13 @@ cards and the Candidate table link to \code{#evidence-gene-<Gene_ID>}
 when that gene has an Evidence block on the same peak. Report chrome
 (headings, tables, CS comments) is always English. \code{language = "ja"}
 only translates LLM-generated per-gene prose (keywords / expression /
-validity) when \code{use_llm = TRUE}; technical terms and input strings
-stay unchanged. Ranking scores appear only in the table. PIP / distance /
--log10P / SnpEff counts are written by code.
+validity); technical terms and input strings stay unchanged. Ranking
+scores appear only in the table. PIP / distance / -log10P / SnpEff counts
+are written by code.
+}
+\details{
+Requires a reachable local LLM. Non-LLM analysis ends at
+\code{\link[=listCandidate]{listCandidate()}}; call this after candidates (and credible sets) exist.
 }
 \seealso{
 \code{\link[=rankPhenotypeCandidates]{rankPhenotypeCandidates()}}, \code{\link[=reinterpretPeakCandidates]{reinterpretPeakCandidates()}},

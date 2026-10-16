@@ -8,8 +8,8 @@
   rank_sub,
   query,
   language = "en",
-  use_llm = FALSE,
-  llm = NULL
+  llm = NULL,
+  selection_map = NULL
 )
 }
 \description{

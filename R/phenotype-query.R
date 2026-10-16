@@ -3,9 +3,8 @@
 #'
 #' Parses free text (and optional tissue/stage/condition fields) into a
 #' \code{PhenotypeQuery} object used by [rankPhenotypeCandidates()] and
-#' [collectGeneEvidence()]. When \code{use_llm = TRUE} and a local Ollama
-#' server is reachable, the query is structured via JSON output from the LLM;
-#' otherwise a deterministic token-based parser is used.
+#' [collectGeneEvidence()]. Requires a reachable local LLM for phrase split
+#' and synonym/related expand. Non-LLM analysis ends at [listCandidate()].
 #'
 #' @param text Character string describing the phenotype of interest.
 #' @param tissues Character vector of tissues or organs (optional).
@@ -13,17 +12,12 @@
 #' @param conditions Character vector of environmental or experimental
 #'   conditions (optional).
 #' @param species Target species name (optional).
-#' @param use_llm If \code{TRUE}, attempt LLM-based structuring via
-#'   [llmChat()] (phrase split, then synonym and related expand).
-#'   If \code{FALSE}, use the unigram fallback and leave synonym/related
-#'   empty. Annotation LLM relevance is also off on that path.
 #' @param synonym_phrases,related_phrases Optional lists of
-#'   \code{list(phrase, from_user, source)} used when \code{use_llm = TRUE}
-#'   instead of calling the expander LLMs (\code{NULL} = call LLM;
-#'   \code{list()} = skip that expand). Ignored when \code{use_llm = FALSE}.
+#'   \code{list(phrase, from_user, source)} instead of calling the expander
+#'   LLMs (\code{NULL} = call LLM; \code{list()} = skip that expand).
 #' @param action_phrases Character vector of verb+noun phrases for annotation
-#'   tier score \code{1}. With LLM, prefer generating these; without LLM,
-#'   pass them explicitly.
+#'   tier score \code{1}. Prefer generating these via LLM; pass explicitly to
+#'   override.
 #' @param noun_phrases Character vector of noun phrases for tier \code{0.5}.
 #' @param words Character vector of single-token terms for tier \code{0.25}.
 #'   When all three tier fields are empty, multi-word \code{trait_keywords}
@@ -33,8 +27,7 @@
 #'   \code{LAZYGAS_LLM_MODEL} or \code{"gemma4-31b-64k:latest"}).
 #' @param llm_base_url Ollama base URL (default from \code{LAZYGAS_LLM_URL}).
 #' @param llm_timeout Per-call timeout in seconds for query parse / synonym /
-#'   related LLM requests (default 600). Gemma 31B over a tunnel often needs
-#'   more than 90s; short timeouts fall back to \code{parsed_by = "fallback"}.
+#'   related LLM requests (default 600).
 #' @param object Optional \code{LazyGas} object; when \code{save = TRUE} the
 #'   query is written to the companion store.
 #' @param save Save the query JSON to the companion store when \code{object} is
@@ -43,25 +36,22 @@
 #' @return A \code{PhenotypeQuery} object (list with class attribute).
 #' @export
 #'
-#' @seealso [rankPhenotypeCandidates()]
+#' @seealso [rankPhenotypeCandidates()], [llm_report()]
 #'
 #' @examples
+#' \dontrun{
 #' q <- phenotypeQuery(
 #'   "fruit weight at maturity",
 #'   tissues = "fruit",
-#'   stage = "maturation",
-#'   use_llm = FALSE,
-#'   action_phrases = "regulates fruit weight",
-#'   noun_phrases = c("fruit weight", "fruit development"),
-#'   words = c("fruit", "weight")
+#'   stage = "maturation"
 #' )
 #' q$trait_keywords
+#' }
 phenotypeQuery <- function(text,
                            tissues = NULL,
                            stage = NULL,
                            conditions = NULL,
                            species = NULL,
-                           use_llm = FALSE,
                            synonym_phrases = NULL,
                            related_phrases = NULL,
                            action_phrases = NULL,
@@ -80,39 +70,31 @@ phenotypeQuery <- function(text,
   if (!is.finite(llm_timeout) || llm_timeout <= 0) {
     llm_timeout <- 600
   }
+  .require_local_llm(
+    model = llm_model, base_url = llm_base_url, timeout = llm_timeout
+  )
 
   query_id <- .phenotype_query_new_id()
 
-  parsed <- if (isTRUE(use_llm)) {
-    message("phenotypeQuery: LLM parse trait keywords...")
-    .phenotype_query_via_llm(
-      text = text,
-      tissues = tissues,
-      stage = stage,
-      conditions = conditions,
-      species = species,
-      llm_model = llm_model,
-      llm_base_url = llm_base_url,
-      llm_timeout = llm_timeout
+  message("phenotypeQuery: LLM parse trait keywords...")
+  parsed <- .phenotype_query_via_llm(
+    text = text,
+    tissues = tissues,
+    stage = stage,
+    conditions = conditions,
+    species = species,
+    llm_model = llm_model,
+    llm_base_url = llm_base_url,
+    llm_timeout = llm_timeout
+  )
+  if (is.null(parsed) || !identical(parsed$parsed_by, "llm")) {
+    stop(
+      "phenotypeQuery requires a successful LLM parse. ",
+      "Local LLM is up but returned no usable structure for: ", text,
+      call. = FALSE
     )
-  } else {
-    NULL
   }
-
-  if (is.null(parsed)) {
-    if (isTRUE(use_llm)) {
-      message("phenotypeQuery: LLM parse unavailable — fallback")
-    }
-    parsed <- .phenotype_query_fallback(
-      text = text,
-      tissues = tissues,
-      stage = stage,
-      conditions = conditions,
-      species = species
-    )
-  } else if (identical(parsed$parsed_by, "llm")) {
-    message("phenotypeQuery: LLM parse done")
-  }
+  message("phenotypeQuery: LLM parse done")
 
   syn <- list()
   rel <- list()
@@ -464,10 +446,6 @@ print.PhenotypeQuery <- function(x, ...) {
     error = function(e) FALSE
   )
   if (!isTRUE(llm_ok)) {
-    warning(
-      "Local LLM is not reachable; using fallback query parser.",
-      call. = FALSE
-    )
     return(NULL)
   }
 

@@ -17,7 +17,6 @@
   trait_text = NULL,
   keyword_hits_by_gene = NULL,
   peak_id = NULL,
-  use_llm = FALSE,
   llm = NULL,
   resolution = NULL,
   top_n = Inf,

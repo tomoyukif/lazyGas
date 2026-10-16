@@ -107,7 +107,12 @@ test_that("claims JSON parsing distinguishes missing from empty claims", {
   expect_identical(cl[[1L]]$quote, "starch synthase")
 })
 
-test_that("E1 payload records span candidates even with use_llm=FALSE", {
+test_that("E1 payload records span candidates; LLM failure -> template fallback", {
+  llm <- list(model = "m", base_url = "http://127.0.0.1:9")
+  testthat::local_mocked_bindings(
+    llmChat = function(...) stop("mock llm down", call. = FALSE),
+    .package = "lazyGas"
+  )
   p <- lazyGas:::.e1_build_payload(
     gene_id = "G1",
     trait_text = "amylose",
@@ -124,20 +129,31 @@ test_that("E1 payload records span candidates even with use_llm=FALSE", {
   expect_identical(p$matched_span_ids, "S1")
 
   res <- lazyGas:::.e_call_source(
-    "keywords", "G1", p, "sys", "user", "keywords", use_llm = FALSE, llm = NULL
+    "keywords", "G1", p, "sys", "user", "keywords", llm = llm
   )
-  g <- lazyGas:::.e1_apply_span_grounding(res, p, use_llm = FALSE)
-  expect_identical(g$result$grounding$status, "llm_disabled")
+  expect_false(isTRUE(res$ok))
+  g <- lazyGas:::.e1_apply_span_grounding(res, p)
+  expect_identical(g$result$grounding$status, "template_fallback")
   expect_equal(g$meta$n_spans, 2L)
   expect_equal(g$meta$n_claims, 0L)
 
   p0 <- lazyGas:::.e1_build_payload("G2", free_text = character())
   expect_identical(p0$span_status, "no_span")
   res0 <- lazyGas:::.e_call_source(
-    "keywords", "G2", p0, "sys", "user", "keywords", use_llm = FALSE, llm = NULL
+    "keywords", "G2", p0, "sys", "user", "keywords", llm = llm
   )
-  g0 <- lazyGas:::.e1_apply_span_grounding(res0, p0, use_llm = FALSE)
+  g0 <- lazyGas:::.e1_apply_span_grounding(res0, p0)
   expect_identical(g0$result$grounding$status, "no_span")
+})
+
+test_that(".e_call_source errors without llm settings", {
+  p <- lazyGas:::.e1_build_payload("G1", free_text = "Encodes starch synthase.")
+  expect_error(
+    lazyGas:::.e_call_source(
+      "keywords", "G1", p, "sys", "user", "keywords", llm = NULL
+    ),
+    "requires llm"
+  )
 })
 
 test_that("E1 grounding rewrites / marks LLM results (no extra LLM call)", {
@@ -161,23 +177,23 @@ test_that("E1 grounding rewrites / marks LLM results (no extra LLM call)", {
   bad <- list(span_id = "S2", quote = "confers drought tolerance",
               claim = "Confers drought tolerance")
 
-  g_all <- lazyGas:::.e1_apply_span_grounding(mk(list(good)), p, use_llm = TRUE)
+  g_all <- lazyGas:::.e1_apply_span_grounding(mk(list(good)), p)
   expect_identical(g_all$result$grounding$status, "grounded")
   expect_identical(g_all$result$text, "LLM prose that may mention anything.")
 
-  g_part <- lazyGas:::.e1_apply_span_grounding(mk(list(good, bad)), p, use_llm = TRUE)
+  g_part <- lazyGas:::.e1_apply_span_grounding(mk(list(good, bad)), p)
   expect_identical(g_part$result$grounding$status, "partial")
   expect_identical(g_part$result$text, "Encodes a starch synthase.")
   expect_length(g_part$result$claims_discarded, 1L)
   expect_equal(g_part$meta$n_discarded, 1L)
 
-  g_none <- lazyGas:::.e1_apply_span_grounding(mk(list(bad)), p, use_llm = TRUE)
+  g_none <- lazyGas:::.e1_apply_span_grounding(mk(list(bad)), p)
   expect_identical(g_none$result$grounding$status, "ungrounded")
   expect_match(g_none$result$text, "Ungrounded")
 
   res_old <- mk(list())
   res_old$raw <- '{"keywords":"old schema prose"}'
-  g_old <- lazyGas:::.e1_apply_span_grounding(res_old, p, use_llm = TRUE)
+  g_old <- lazyGas:::.e1_apply_span_grounding(res_old, p)
   expect_identical(g_old$result$grounding$status, "claims_missing")
   expect_identical(g_old$result$text, "LLM prose that may mention anything.")
 
@@ -212,9 +228,9 @@ test_that("E1 LLM call parses claims from the same single call", {
   pr <- lazyGas:::.e1_prompts(p)
   res <- lazyGas:::.e_call_source(
     "keywords", "G1", p, pr$system, pr$user, pr$return_key,
-    use_llm = TRUE, llm = list(model = "m", base_url = "http://127.0.0.1:9")
+    llm = list(model = "m", base_url = "http://127.0.0.1:9")
   )
-  g <- lazyGas:::.e1_apply_span_grounding(res, p, use_llm = TRUE)
+  g <- lazyGas:::.e1_apply_span_grounding(res, p)
   expect_equal(n_calls, 1L)
   expect_identical(g$result$grounding$status, "partial")
   expect_equal(g$meta$n_kept, 1L)
@@ -428,6 +444,7 @@ test_that("classifyAnnColumns runs N samples, votes, and records agreement", {
     c("free_description", "kegg", "numeric")
   )
   testthat::local_mocked_bindings(
+    llmHealthCheck = function(...) TRUE,
     .e0_llm_classify_columns = function(cols, llm, allowed, temperature = NULL) {
       calls <<- calls + 1L
       temps[[calls]] <<- temperature
@@ -437,7 +454,7 @@ test_that("classifyAnnColumns runs N samples, votes, and records agreement", {
   )
   ann <- data.frame(Desc = "x", GO = "y", Path = "z", stringsAsFactors = FALSE)
   map <- classifyAnnColumns(
-    ann, use_llm = TRUE, llm = list(model = "m", base_url = "http://127.0.0.1:9"),
+    ann, llm = list(model = "m", base_url = "http://127.0.0.1:9"),
     n_consistency = 3L, temperature = 0.4
   )
   expect_equal(calls, 3L)
@@ -457,7 +474,7 @@ test_that("classifyAnnColumns runs N samples, votes, and records agreement", {
   # user override wins and clears the low-confidence flag
   calls <- 0L
   map2 <- classifyAnnColumns(
-    ann, use_llm = TRUE, llm = list(model = "m", base_url = "http://127.0.0.1:9"),
+    ann, llm = list(model = "m", base_url = "http://127.0.0.1:9"),
     overrides = c(Path = "kegg")
   )
   expect_identical(map2$class[3L], "kegg")
@@ -468,6 +485,7 @@ test_that("classifyAnnColumns runs N samples, votes, and records agreement", {
 test_that("n_consistency = 1 behaves like a single classify call", {
   calls <- 0L
   testthat::local_mocked_bindings(
+    llmHealthCheck = function(...) TRUE,
     .e0_llm_classify_columns = function(cols, llm, allowed, temperature = NULL) {
       calls <<- calls + 1L
       expect_null(temperature)
@@ -476,7 +494,7 @@ test_that("n_consistency = 1 behaves like a single classify call", {
     .package = "lazyGas"
   )
   map <- classifyAnnColumns(
-    data.frame(GO = "a", X = "b"), use_llm = TRUE,
+    data.frame(GO = "a", X = "b"),
     llm = list(model = "m"), n_consistency = 1L
   )
   expect_equal(calls, 1L)
@@ -487,6 +505,7 @@ test_that("n_consistency = 1 behaves like a single classify call", {
 test_that("a failing later sample is tolerated; a failing first sample errors", {
   calls <- 0L
   testthat::local_mocked_bindings(
+    llmHealthCheck = function(...) TRUE,
     .e0_llm_classify_columns = function(cols, llm, allowed, temperature = NULL) {
       calls <<- calls + 1L
       if (calls == 2L) stop("boom", call. = FALSE)
@@ -495,29 +514,40 @@ test_that("a failing later sample is tolerated; a failing first sample errors", 
     .package = "lazyGas"
   )
   map <- classifyAnnColumns(
-    data.frame(GO = "a", X = "b"), use_llm = TRUE, llm = list(model = "m")
+    data.frame(GO = "a", X = "b"), llm = list(model = "m")
   )
   expect_equal(calls, 3L)
   expect_identical(lazyGas:::.ann_column_map_meta(map)$n_samples, 2L)
 
   testthat::local_mocked_bindings(
+    llmHealthCheck = function(...) TRUE,
     .e0_llm_classify_columns = function(cols, llm, allowed, temperature = NULL) {
       stop("Ann column classify LLM failed: down", call. = FALSE)
     },
     .package = "lazyGas"
   )
   expect_error(
-    classifyAnnColumns(data.frame(GO = "a"), use_llm = TRUE, llm = list(model = "m")),
+    classifyAnnColumns(data.frame(GO = "a"), llm = list(model = "m")),
     "classify"
   )
 })
 
-test_that("use_llm=FALSE leaves agreement NA and meta not_run; map round-trips", {
+test_that("classifyAnnColumns errors when the local LLM is unreachable", {
+  testthat::local_mocked_bindings(
+    llmHealthCheck = function(...) FALSE,
+    .package = "lazyGas"
+  )
+  expect_error(
+    classifyAnnColumns(
+      data.frame(Desc = "x", GO = "y"),
+      llm = list(model = "m", base_url = "http://127.0.0.1:9")
+    ),
+    "unreachable"
+  )
+})
+
+test_that("ann column map meta is not_run for NULL; map round-trips", {
   skip_if_not_installed("yaml")
-  map <- classifyAnnColumns(data.frame(Desc = "x", GO = "y"), use_llm = FALSE)
-  expect_true(all(is.na(map$agreement)))
-  expect_false(any(map$low_confidence))
-  expect_identical(lazyGas:::.ann_column_map_meta(map)$self_consistency, "not_run")
   expect_identical(lazyGas:::.ann_column_map_meta(NULL)$self_consistency, "not_run")
 
   wd <- tempfile("lazygas_d3_")

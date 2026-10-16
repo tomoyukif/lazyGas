@@ -898,7 +898,12 @@ tags from potentially independent signals.
 
 ### AI HTML report (`llm_report`, Phase 2 E path)
 
-After candidates and credible sets exist, `llm_report()` can write a
+Without-LLM analysis ends at `listCandidate()` (plus fine-mapping / credible
+sets as needed). `llm_report()` and related helpers (`phenotypeQuery()`,
+`classifyAnnColumns()`, debate, etc.) **require** a reachable local LLM and
+error if Ollama is unreachable — there is no `use_llm = FALSE` template path.
+
+After candidates and credible sets exist, `llm_report()` writes a
 fixed-skeleton HTML evidence report. Create an explore working directory first:
 
 ```{r eval=FALSE}

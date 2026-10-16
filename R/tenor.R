@@ -363,15 +363,12 @@ downloadTenorForCandidates <- function(object, pheno, ...) {
 #'   \item If no keyword match, fall back to a weak score from genome-wide
 #'     max TPM (\code{min(1, log1p(max_tpm) / log1p(50))}).
 #' }
-#' LLM-based tissue/phenotype relevance can be layered later via
-#' \code{use_llm = TRUE} (currently ignored with a message).
 #'
 #' @param gene_id Gene identifier.
 #' @param query Phenotype query text, character keywords, or
 #'   \code{PhenotypeQuery}.
 #' @param object,out_dir Cache location (see [tenorCacheDir()]).
 #' @param download_if_missing Call [downloadTenorExpression()] when CSV absent.
-#' @param use_llm Reserved for Phase 1 LLM tissue relevance (not yet applied).
 #' @param ... Passed to [downloadTenorExpression()] when downloading.
 #'
 #' @return A list with \code{source}, \code{score}, \code{snippets},
@@ -382,7 +379,6 @@ evaluateTenorExpression <- function(gene_id,
                                     object = NULL,
                                     out_dir = NULL,
                                     download_if_missing = TRUE,
-                                    use_llm = FALSE,
                                     ...) {
   gene_id <- as.character(gene_id)[[1L]]
   cache_dir <- tenorCacheDir(object = object, out_dir = out_dir)
@@ -461,11 +457,6 @@ evaluateTenorExpression <- function(gene_id,
     score <- min(1, log1p(max_tpm) / log1p(50))
     snippets <- sprintf("max_tpm=%.3f (no phenotype keyword match)", max_tpm)
     method <- "max_tpm_fallback"
-  }
-
-  if (isTRUE(use_llm)) {
-    message("evaluateTenorExpression(use_llm=TRUE): LLM tissue scoring ",
-            "not yet applied; using deterministic score.")
   }
 
   list(

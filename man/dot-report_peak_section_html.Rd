@@ -17,7 +17,6 @@
   query,
   top_n,
   language = "en",
-  use_llm = FALSE,
   llm = NULL,
   e_run = NULL,
   reinterpret_peak = NULL,

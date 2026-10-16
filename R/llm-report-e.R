@@ -382,7 +382,6 @@
                            system_prompt,
                            user_prompt,
                            return_key,
-                           use_llm,
                            llm) {
   out <- list(
     gene_id = gene_id,
@@ -394,10 +393,12 @@
     error = NULL,
     b5 = NULL
   )
-  if (!isTRUE(use_llm) || is.null(llm)) {
-    out$text <- .e_template_text(source, gene_id, payload)
-    out$error <- "llm_disabled"
-    return(out)
+  if (is.null(llm) || is.null(llm$model)) {
+    stop(
+      ".e_call_source requires llm settings. ",
+      "Non-LLM analysis ends at listCandidate().",
+      call. = FALSE
+    )
   }
   message("E: LLM ", source, " for ", gene_id, "...")
   allow <- .e_collect_allowed_numbers(payload)
@@ -506,7 +507,7 @@
                               trait_text = NULL,
                               free_text = character(),
                               keyword_details = NULL) {
-  # Idea 1: candidate spans are recorded even when use_llm = FALSE (M1)
+  # Idea 1: candidate spans are always recorded for M1 grounding
   spans <- splitEvidenceSpans(free_text)
   span_ids <- .span_ids(spans)
   matched <- as.character(keyword_details$matched_keywords %||% character())
@@ -579,7 +580,7 @@
 #' code from the kept claims; zero kept claims (or no span) is marked ungrounded.
 #' Records \code{grounding}, \code{claims}, \code{claims_discarded} on the result.
 #' @keywords internal
-.e1_apply_span_grounding <- function(res, payload, use_llm = FALSE) {
+.e1_apply_span_grounding <- function(res, payload) {
   if (is.null(res) || is.null(payload)) {
     return(list(result = res, meta = NULL))
   }
@@ -600,9 +601,9 @@
     )
     res
   }
-  if (!isTRUE(use_llm) || !isTRUE(res$ok)) {
-    # no claims to check: candidates only (llm disabled / template fallback)
-    st <- if (!n_spans) "no_span" else if (isTRUE(use_llm)) "template_fallback" else "llm_disabled"
+  if (!isTRUE(res$ok)) {
+    # LLM call failed → template prose; no structured claims to ground
+    st <- if (!n_spans) "no_span" else "template_fallback"
     res <- mark(res, st, text_source = "template")
     return(list(result = res, meta = .span_gene_meta(st, n_spans)))
   }
@@ -2101,7 +2102,6 @@
                                    trait_text = NULL,
                                    keyword_details = NULL,
                                    peak_id = NULL,
-                                   use_llm = FALSE,
                                    llm = NULL,
                                    cfg = list()) {
   ann_row <- .e_ann_row(ann, gene_id)
@@ -2124,14 +2124,6 @@
       )
       return(invisible(NULL))
     }
-    # E2/E3: when use_llm=FALSE, plan says coded <ul> only (no prose)
-    if (!isTRUE(use_llm) && source %in% c("snpeff", "gwas")) {
-      results[[source]] <<- list(
-        gene_id = gene_id, source = source, ok = FALSE,
-        skipped = FALSE, text = NULL, error = "llm_disabled_no_prose"
-      )
-      return(invisible(NULL))
-    }
     res <- .e_call_source(
       source = source,
       gene_id = gene_id,
@@ -2139,7 +2131,6 @@
       system_prompt = prompts$system,
       user_prompt = prompts$user,
       return_key = prompts$return_key,
-      use_llm = use_llm,
       llm = llm
     )
     results[[source]] <<- res
@@ -2186,7 +2177,7 @@
   )
   call_ok("keywords", p1, .e1_prompts(p1))
   # Idea 1: discard claims without an original-text span (no extra LLM call)
-  g1 <- .e1_apply_span_grounding(results$keywords, p1, use_llm = use_llm)
+  g1 <- .e1_apply_span_grounding(results$keywords, p1)
   results$keywords <- g1$result
   if (!is.null(g1$result$text) && !is.null(prose$keywords)) {
     prose$keywords <- g1$result$text
@@ -2313,7 +2304,7 @@
   res8 <- .e_call_source(
     "summary", gene_id, p8,
     .e8_prompts(p8)$system, .e8_prompts(p8)$user, "summary",
-    use_llm, llm
+    llm
   )
   results$summary <- res8
 
@@ -2344,24 +2335,11 @@
   )
   p10$hypothesis_views <- cfg$hypothesis_views %||% list()
   p10$view_conflicts <- cfg$view_conflicts %||% list()
-  if (isTRUE(use_llm)) {
-    res10 <- .e_call_source(
-      "interpretation", gene_id, p10,
-      .e10_prompts(p10)$system, .e10_prompts(p10)$user, "interpretation",
-      use_llm, llm
-    )
-  } else {
-    res10 <- list(
-      gene_id = gene_id,
-      source = "interpretation",
-      ok = TRUE,
-      skipped = FALSE,
-      text = paste0(
-        "(LLM disabled) Coded Plausibility: ", p10$plausibility_label
-      ),
-      error = NULL
-    )
-  }
+  res10 <- .e_call_source(
+    "interpretation", gene_id, p10,
+    .e10_prompts(p10)$system, .e10_prompts(p10)$user, "interpretation",
+    llm
+  )
   res10$plausibility_label <- p10$plausibility_label
   res10$plausibility_meta <- p10$plausibility_meta
   results$interpretation <- res10
@@ -2376,7 +2354,7 @@
   res9 <- .e_call_source(
     "validity", gene_id, p9,
     .e9_prompts(p9)$system, .e9_prompts(p9)$user, "validity",
-    use_llm, llm
+    llm
   )
   results$validity <- res9
 
@@ -2405,7 +2383,6 @@
                                trait_text = NULL,
                                keyword_hits_by_gene = NULL,
                                peak_id = NULL,
-                               use_llm = FALSE,
                                llm = NULL,
                                resolution = NULL,
                                top_n = Inf,
@@ -2432,7 +2409,7 @@
   )
   ann_map <- .read_ann_column_map(work_dir)
   if (is.null(ann_map) && !is.null(ann)) {
-    ann_map <- classifyAnnColumns(ann, use_llm = FALSE)
+    ann_map <- classifyAnnColumns(ann, llm = llm)
     .write_ann_column_map(work_dir, ann_map)
   }
   sample_map <- NULL
@@ -2468,7 +2445,6 @@
       trait_text = trait_text,
       keyword_details = kh,
       peak_id = peak_id,
-      use_llm = use_llm,
       llm = llm,
       cfg = cfg
     )

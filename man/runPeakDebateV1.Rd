@@ -4,12 +4,10 @@
 \alias{runPeakDebateV1}
 \title{Run peak debate v1 LLM round-trip (recommend → critique → judge)}
 \usage{
-runPeakDebateV1(packet, use_llm = FALSE, llm = NULL)
+runPeakDebateV1(packet, llm)
 }
 \arguments{
 \item{packet}{Output of \code{\link[=buildPeakDebateV1]{buildPeakDebateV1()}}.}
-
-\item{use_llm}{Logical.}
 
 \item{llm}{List with \code{model}, \code{base_url}, optional \code{timeout}.}
 }
@@ -18,7 +16,6 @@ runPeakDebateV1(packet, use_llm = FALSE, llm = NULL)
 \code{judge_text}, \code{grounding}, \code{llm_ran}, \code{llm_calls}.
 }
 \description{
-When \code{use_llm = FALSE} or \code{llm} is missing, fills deferred
-placeholders (no network). When LLM is on, calls \code{\link[=llmChat]{llmChat()}} three times
-and checks judge grounding (M10).
+Requires LLM settings. Calls \code{\link[=llmChat]{llmChat()}} three times and checks judge
+grounding (M10).
 }

@@ -51,7 +51,7 @@ test_that("debate grounding counts invented genes", {
   expect_true("Os99g9999999" %in% v$bad_genes)
 })
 
-test_that("runPeakDebateV1 offline fills deferred texts without LLM", {
+test_that("runPeakDebateV1 errors without llm settings", {
   rp <- data.frame(
     Gene_ID = c("Os01g0000010", "Os01g0000020"),
     rank_within_peak = 1:2,
@@ -64,16 +64,8 @@ test_that("runPeakDebateV1 offline fills deferred texts without LLM", {
   )
   pkt <- buildPeakDebateV1(rp)
   expect_true(isTRUE(pkt$ok))
-  out <- runPeakDebateV1(pkt, use_llm = FALSE, llm = NULL)
-  expect_false(isTRUE(out$llm_ran))
-  expect_equal(out$llm_calls, 0L)
-  expect_match(out$recommend_text, "deferred")
-  expect_match(out$critique_text, "deferred")
-  expect_match(out$judge_text, "deferred")
-  expect_true(is.list(out$grounding))
-  html <- formatPeakDebateHtml(out)
-  expect_match(html, "Peak debate")
-  expect_match(html, "deferred")
+  expect_error(runPeakDebateV1(pkt, llm = NULL), "requires llm")
+  expect_error(runPeakDebateV1(pkt, llm = list()), "requires llm")
 })
 
 test_that("runPeakDebateV1 with mock llmChat does three sequential calls", {
@@ -99,7 +91,6 @@ test_that("runPeakDebateV1 with mock llmChat does three sequential calls", {
   )
   out <- runPeakDebateV1(
     pkt,
-    use_llm = TRUE,
     llm = list(model = "mock", base_url = "http://127.0.0.1:9")
   )
   expect_true(isTRUE(out$llm_ran))
@@ -108,4 +99,6 @@ test_that("runPeakDebateV1 with mock llmChat does three sequential calls", {
   expect_match(out$critique_text, "critique ok")
   expect_match(out$judge_text, "judge ok")
   expect_equal(out$grounding$n_violations, 0L)
+  html <- formatPeakDebateHtml(out)
+  expect_match(html, "Peak debate")
 })

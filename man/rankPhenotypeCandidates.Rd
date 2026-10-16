@@ -22,12 +22,7 @@ rankPhenotypeCandidates(
   ortholog_cols = c(gene_id = "gene_id", ortholog_id = "ortholog_id", score = "score"),
   use_cache = TRUE,
   save = TRUE,
-  use_llm_relevance = NULL,
   download_tenor = FALSE,
-  query_use_llm = FALSE,
-  llm_model = NULL,
-  llm_base_url = NULL,
-  llm_timeout = NULL,
   gff = NULL,
   gff_windows = NULL
 )
@@ -71,7 +66,7 @@ required when the matching source is active (see \code{\link[=collectGeneEvidenc
 \item{save}{Save ranked results to the companion store (\code{phenotype_rank}
 section).}
 
-\item{use_llm_relevance, download_tenor, query_use_llm, llm_model, llm_base_url, llm_timeout}{Ignored; retained for call compatibility.}
+\item{download_tenor}{Ignored; retained for call compatibility.}
 
 \item{gff, gff_windows}{Passed to \code{\link[=collectGeneEvidence]{collectGeneEvidence()}} for finemap
 GFF-window fallback when SnpEff is absent.}

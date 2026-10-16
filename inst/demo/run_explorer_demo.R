@@ -7,4 +7,4 @@ if (file.exists(file.path(pkg_root, "DESCRIPTION")) && requireNamespace("devtool
 } else if (!requireNamespace("lazyGas", quietly = TRUE)) {
   stop("Install lazyGas or run from the package source tree with devtools.")
 }
-lazyGas::runExplorerDemo(out_dir = out_dir, overwrite = TRUE, use_llm = FALSE)
+lazyGas::runExplorerDemo(out_dir = out_dir, overwrite = TRUE)

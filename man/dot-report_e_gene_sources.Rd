@@ -21,7 +21,6 @@
   trait_text = NULL,
   keyword_details = NULL,
   peak_id = NULL,
-  use_llm = FALSE,
   llm = NULL,
   cfg = list()
 )

@@ -10,9 +10,11 @@ phenotypeQuery(
   stage = NULL,
   conditions = NULL,
   species = NULL,
-  use_llm = FALSE,
   synonym_phrases = NULL,
   related_phrases = NULL,
+  action_phrases = NULL,
+  noun_phrases = NULL,
+  words = NULL,
   llm_model = NULL,
   llm_base_url = NULL,
   llm_timeout = 600,
@@ -32,15 +34,20 @@ conditions (optional).}
 
 \item{species}{Target species name (optional).}
 
-\item{use_llm}{If \code{TRUE}, attempt LLM-based structuring via
-\code{\link[=llmChat]{llmChat()}} (phrase split, then synonym and related expand).
-If \code{FALSE}, use the unigram fallback and leave synonym/related
-empty. Annotation LLM relevance is also off on that path.}
-
 \item{synonym_phrases, related_phrases}{Optional lists of
-\code{list(phrase, from_user, source)} used when \code{use_llm = TRUE}
-instead of calling the expander LLMs (\code{NULL} = call LLM;
-\code{list()} = skip that expand). Ignored when \code{use_llm = FALSE}.}
+\code{list(phrase, from_user, source)} instead of calling the expander
+LLMs (\code{NULL} = call LLM; \code{list()} = skip that expand).}
+
+\item{action_phrases}{Character vector of verb+noun phrases for annotation
+tier score \code{1}. Prefer generating these via LLM; pass explicitly to
+override.}
+
+\item{noun_phrases}{Character vector of noun phrases for tier \code{0.5}.}
+
+\item{words}{Character vector of single-token terms for tier \code{0.25}.
+When all three tier fields are empty, multi-word \code{trait_keywords}
+(and synonym/related phrases) become noun phrases and single tokens
+become words.}
 
 \item{llm_model}{Model name passed to Ollama (default from
 \code{LAZYGAS_LLM_MODEL} or \code{"gemma4-31b-64k:latest"}).}
@@ -48,8 +55,7 @@ instead of calling the expander LLMs (\code{NULL} = call LLM;
 \item{llm_base_url}{Ollama base URL (default from \code{LAZYGAS_LLM_URL}).}
 
 \item{llm_timeout}{Per-call timeout in seconds for query parse / synonym /
-related LLM requests (default 600). Gemma 31B over a tunnel often needs
-more than 90s; short timeouts fall back to \code{parsed_by = "fallback"}.}
+related LLM requests (default 600).}
 
 \item{object}{Optional \code{LazyGas} object; when \code{save = TRUE} the
 query is written to the companion store.}
@@ -63,19 +69,19 @@ A \code{PhenotypeQuery} object (list with class attribute).
 \description{
 Parses free text (and optional tissue/stage/condition fields) into a
 \code{PhenotypeQuery} object used by \code{\link[=rankPhenotypeCandidates]{rankPhenotypeCandidates()}} and
-\code{\link[=collectGeneEvidence]{collectGeneEvidence()}}. When \code{use_llm = TRUE} and a local Ollama
-server is reachable, the query is structured via JSON output from the LLM;
-otherwise a deterministic token-based parser is used.
+\code{\link[=collectGeneEvidence]{collectGeneEvidence()}}. Requires a reachable local LLM for phrase split
+and synonym/related expand. Non-LLM analysis ends at \code{\link[=listCandidate]{listCandidate()}}.
 }
 \examples{
+\dontrun{
 q <- phenotypeQuery(
   "fruit weight at maturity",
   tissues = "fruit",
-  stage = "maturation",
-  use_llm = FALSE
+  stage = "maturation"
 )
 q$trait_keywords
 }
+}
 \seealso{
-\code{\link[=rankPhenotypeCandidates]{rankPhenotypeCandidates()}}, \code{\link[=explainPhenotypeCandidates]{explainPhenotypeCandidates()}}
+\code{\link[=rankPhenotypeCandidates]{rankPhenotypeCandidates()}}, \code{\link[=llm_report]{llm_report()}}
 }

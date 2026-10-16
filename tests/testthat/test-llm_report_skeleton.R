@@ -35,7 +35,12 @@ test_that("B4 translation prompt keeps IDs and technical terms", {
   expect_match(msg, "SnpEff impact labels", fixed = TRUE)
 })
 
-test_that("ja + use_llm=FALSE keeps English chrome and template prose", {
+test_that("ja keeps English chrome and template prose when LLM prose is empty", {
+  testthat::local_mocked_bindings(
+    llmHealthCheck = function(...) TRUE,
+    llmChat = function(...) "{}",
+    .package = "lazyGas"
+  )
   ev <- list(
     gwas = list(details = list(dist2peak = 100, negLog10P = 5)),
     snpeff = list(details = list(worst_impact = "MODERATE", MODERATE = 2)),
@@ -47,17 +52,16 @@ test_that("ja + use_llm=FALSE keeps English chrome and template prose", {
     evidence_json = jsonlite::toJSON(ev, auto_unbox = TRUE),
     stringsAsFactors = FALSE
   )
-  html <- lazyGas:::.report_evidence_html(
+  html <- suppressWarnings(lazyGas:::.report_evidence_html(
     rank_sub = ranked,
     query = list(text = "fruit weight", query_id = "q"),
     language = "ja",
-    use_llm = FALSE,
-    llm = NULL
-  )
+    llm = list(model = "mock", base_url = "http://127.0.0.1:9", timeout = 1)
+  ))
   expect_match(html, "GWAS / position", fixed = TRUE)
   expect_match(html, "Keywords / annotation", fixed = TRUE)
   expect_match(html, "Matched keywords: fruit", fixed = TRUE)
-  expect_false(grepl("候補一覧|基礎情報|キーワード／|enable use_llm", html))
+  expect_false(grepl("候補一覧|基礎情報|キーワード／", html))
 })
 
 test_that("translate rejects incomplete JSON and keeps English", {
@@ -218,18 +222,22 @@ test_that("bind_rank_results concatenates peaks and sets n_genes", {
   expect_equal(attr(out, "phenotypeRank")$query_id, "q1")
 })
 
-test_that("gwas evidence no longer adds PIP*5", {
-  rows <- data.frame(
+test_that("gwas channel evidence does not use PIP", {
+  cand <- data.frame(
     Gene_ID = "g1",
+    peak_ID = "1",
+    Gene_chr = "1",
+    Gene_start = 1L,
     negLog10P = 5,
     dist2peak = 0,
     PIP = 1,
     stringsAsFactors = FALSE
   )
-  ev <- lazyGas:::.evidence_gwas("g1", rows)
-  # score = 5 + proximity(1) = 6; PIP must not add +5
-  expect_equal(ev$score, 6)
-  expect_null(ev$details$PIP)
+  ev <- lazyGas:::.evidence_gwas_channels_batch("g1", candidate = cand)[["g1"]]
+  expect_equal(ev$gwas_dist$score, 1)
+  expect_equal(ev$gwas_peak$score, 1)
+  expect_null(ev$gwas_peak$details$PIP)
+  expect_null(ev$gwas_dist$details$PIP)
 })
 
 test_that("finemap evidence uses max PIP and sources always include finemap", {
@@ -308,13 +316,17 @@ test_that("evidence HTML writes coded metrics and A4 keyword prose", {
     evidence_json = jsonlite::toJSON(ev, auto_unbox = TRUE),
     stringsAsFactors = FALSE
   )
-  html <- lazyGas:::.report_evidence_html(
+  testthat::local_mocked_bindings(
+    llmHealthCheck = function(...) TRUE,
+    llmChat = function(...) "{}",
+    .package = "lazyGas"
+  )
+  html <- suppressWarnings(lazyGas:::.report_evidence_html(
     rank_sub = ranked,
     query = list(text = "fruit weight", query_id = "q"),
     language = "en",
-    use_llm = FALSE,
-    llm = NULL
-  )
+    llm = list(model = "mock", base_url = "http://127.0.0.1:9", timeout = 1)
+  ))
   expect_match(html, "GWAS / position", fixed = TRUE)
   expect_match(html, "Variant effect (SnpEff)", fixed = TRUE)
   expect_match(html, "max_PIP (95% CS ∩ SnpEff) = 0.770", fixed = TRUE)
@@ -436,15 +448,25 @@ test_that("llm_report writes HTML with table and reuses rank rds", {
   on.exit(unlink(wd, recursive = TRUE), add = TRUE)
   writeLazyGasExploreConfig(wd, mapping_mode = "gwas", top_n = 2L)
 
-  q <- phenotypeQuery("fruit weight", tissues = "fruit", use_llm = FALSE)
+  q <- .offline_phenotype_query("fruit weight", tissues = "fruit")
+  testthat::local_mocked_bindings(
+    llmHealthCheck = function(...) TRUE,
+    llmChat = function(...) {
+      txt <- "Mock prose."
+      as.character(jsonlite::toJSON(list(
+        keywords = txt, snpeff = txt, gwas = txt, summary = txt,
+        interpretation = txt, validity = txt, go = txt, kegg = txt,
+        claims = list()
+      ), auto_unbox = TRUE))
+    },
+    .package = "lazyGas"
+  )
   rep1 <- llm_report(
     object = res$lg,
     pheno = res$pheno_name,
     query = q,
     language = "en",
     top_n = 2L,
-    use_llm = FALSE,
-    query_use_llm = FALSE,
     out_dir = out_dir,
     rank_result = ranked,
     peak_id = peak_ids[has_cs][1],
@@ -469,8 +491,6 @@ test_that("llm_report writes HTML with table and reuses rank rds", {
     query = q,
     language = "en",
     top_n = 2L,
-    use_llm = FALSE,
-    query_use_llm = FALSE,
     out_dir = out_dir,
     rank_result = rep1$rank_rds,
     peak_id = peak_ids[has_cs][1],

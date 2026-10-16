@@ -312,8 +312,21 @@ test_that("E3/E8/E9 prompts carry QTL ABF and peak-relative cues", {
   expect_match(lazyGas:::.e9_prompts(p9)$system, "ABF")
 })
 
-test_that("E gene loop use_llm=FALSE templates and HTML order", {
+test_that("E gene loop with mocked LLM and HTML order", {
   skip_if_not_installed("yaml")
+  withr::local_options(list(lazygas.eqg_nli = FALSE))
+  testthat::local_mocked_bindings(
+    llmHealthCheck = function(...) TRUE,
+    llmChat = function(messages, ...) {
+      txt <- "Involved in flowering time regulation."
+      as.character(jsonlite::toJSON(list(
+        keywords = txt, snpeff = txt, gwas = txt, summary = txt,
+        interpretation = txt, validity = txt, go = txt, kegg = txt,
+        claims = list()
+      ), auto_unbox = TRUE))
+    },
+    .package = "lazyGas"
+  )
   wd <- tempfile("lazygas_e_")
   dir.create(wd)
   on.exit(unlink(wd, recursive = TRUE), add = TRUE)
@@ -341,10 +354,15 @@ test_that("E gene loop use_llm=FALSE templates and HTML order", {
     GO = "flowering involvement",
     stringsAsFactors = FALSE
   )
-  map <- classifyAnnColumns(
-    ann[, c("Description", "GO"), drop = FALSE],
-    use_llm = FALSE,
-    overrides = c(GO = "go")
+  llm <- list(model = "mock", base_url = "http://127.0.0.1:9")
+  map <- data.frame(
+    column = c("Description", "GO"),
+    class = c("free_description", "go"),
+    note = c("test", "test"),
+    agreement = c(1, 1),
+    low_confidence = c(FALSE, FALSE),
+    votes = c("free_description:1", "go:1"),
+    stringsAsFactors = FALSE
   )
   lazyGas:::.write_ann_column_map(wd, map)
 
@@ -356,8 +374,7 @@ test_that("E gene loop use_llm=FALSE templates and HTML order", {
     gff = gr,
     ann = ann,
     snpeff = NULL,
-    use_llm = FALSE,
-    llm = NULL,
+    llm = llm,
     resolution = "low",
     top_n = Inf,
     cfg = list(id_map_download = FALSE)
@@ -368,7 +385,6 @@ test_that("E gene loop use_llm=FALSE templates and HTML order", {
   expect_true(nzchar(gr1$results$summary$text))
   expect_true(nzchar(gr1$results$interpretation$text))
   expect_true(nzchar(gr1$results$validity$text))
-  expect_null(gr1$results$snpeff$text) # use_llm=FALSE → no E2/E3 prose
   expect_true(!isTRUE(gr1$results$go$skipped))
 
   html <- lazyGas:::.report_evidence_html_e(e_run)
