@@ -4,7 +4,7 @@
 \alias{.e0_llm_classify_columns}
 \title{Gemma column-name-only classify (one scrutiny pass if labels invalid)}
 \usage{
-.e0_llm_classify_columns(cols, llm, allowed)
+.e0_llm_classify_columns(cols, llm, allowed, temperature = NULL)
 }
 \description{
 Gemma column-name-only classify (one scrutiny pass if labels invalid)

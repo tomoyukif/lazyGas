@@ -8,7 +8,8 @@ reinterpretDefaultRules(
   strong_terms = NULL,
   weak_terms = c("leaf", "shoot", "plant", "development", "growth", "protein", "domain",
     "family", "putative", "similar"),
-  min_specificity = 0.34,
+  min_annotation_score = 0.5,
+  min_specificity = NULL,
   require_strong_hit = TRUE,
   dist_gate_mode = c("off", "absolute", "relative"),
   dist_abs_max = 5e+05,
@@ -18,14 +19,15 @@ reinterpretDefaultRules(
 )
 }
 \arguments{
-\item{strong_terms}{Optional character vector overriding query-derived
-strong terms. \code{NULL} = trait keywords + synonym phrases.}
+\item{strong_terms, weak_terms}{Deprecated; ignored (kept for call compatibility).}
 
-\item{weak_terms}{Generic terms that never qualify as strong alone.}
+\item{min_annotation_score}{Minimum \code{score_annotation} for function view
+(default \code{0.5} = noun-phrase tier or stronger).}
 
-\item{min_specificity}{Minimum \code{ann_specificity} for function view.}
+\item{min_specificity}{Deprecated alias for \code{min_annotation_score}.}
 
-\item{require_strong_hit}{If \code{TRUE}, function champions need a strong hit.}
+\item{require_strong_hit}{Deprecated; ignored (threshold is
+\code{min_annotation_score} alone).}
 
 \item{dist_gate_mode}{\code{"off"} (default), \code{"absolute"}, or
 \code{"relative"}.}
@@ -37,15 +39,14 @@ strong terms. \code{NULL} = trait keywords + synonym phrases.}
 \item{conflict_if_champions_differ}{Record conflicts when champions differ.}
 
 \item{soft_flag_composite_only_weak_ann}{Soft-flag composite winners with
-weak-only annotation (stored on support rows; does not change champions).}
+word-only annotation (\code{0 < score_annotation < 0.5}).}
 }
 \value{
 A named list of rules.
 }
 \description{
-Function-view eligibility follows plan alpha: strong terms from the query
-trait keywords plus synonym phrases only (no manual dictionary); weak-only
-hits are ineligible; empty function seat is \code{NA}.
+Function-view eligibility uses \code{score_annotation} only (tiered
+annotation hits from ranking). Empty function seat is \code{NA}.
 Distance gating defaults to \code{"off"} (credible-set / peak membership
 is the spatial filter).
 }

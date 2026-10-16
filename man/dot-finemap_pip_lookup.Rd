@@ -17,4 +17,8 @@ For each peak's 95\% CS: (1) CS ∩ SnpEff \code{Gene_ID} → \code{max(PIP)};
 (2) genes still unassigned (no SnpEff or no hit) get
 \code{max(PIP)} of CS variants whose position falls in the gene's GFF window.
 }
+\details{
+Credible-set rows are assumed to already carry \code{Chr}/\code{Pos} from
+\code{calcCredibleSet()} (current store contract).
+}
 \keyword{internal}

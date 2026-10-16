@@ -7,6 +7,7 @@
 .e10_prompts(payload)
 }
 \description{
-Integrated free-form assessment grounded on E1–E8
+Plausibility label is code-assigned (idea 9); LLM must echo
+\code{payload$plausibility_label} and must not choose another label.
 }
 \keyword{internal}
