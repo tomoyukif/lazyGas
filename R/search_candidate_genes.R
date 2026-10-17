@@ -162,7 +162,24 @@
     matched_context = character()
   )
   tiers <- .annotation_tier_terms_from_query(query)
-  if (!length(tiers$action) && !length(tiers$noun) && !length(tiers$word)) {
+  syn_items <- if (inherits(query, "PhenotypeQuery")) {
+    query$synonym_phrases %||% list()
+  } else {
+    list()
+  }
+  rel_items <- if (inherits(query, "PhenotypeQuery")) {
+    query$related_phrases %||% list()
+  } else {
+    list()
+  }
+  if (is.data.frame(syn_items)) {
+    syn_items <- lapply(seq_len(nrow(syn_items)), function(i) as.list(syn_items[i, , drop = FALSE]))
+  }
+  if (is.data.frame(rel_items)) {
+    rel_items <- lapply(seq_len(nrow(rel_items)), function(i) as.list(rel_items[i, , drop = FALSE]))
+  }
+  if (!length(tiers$action) && !length(tiers$noun) && !length(tiers$word) &&
+      !length(syn_items) && !length(rel_items)) {
     return(lapply(seq_len(n), function(i) empty))
   }
 
@@ -174,6 +191,22 @@
     matched_action <- tiers$action[vapply(tiers$action, hit_term, logical(1L))]
     matched_noun <- tiers$noun[vapply(tiers$noun, hit_term, logical(1L))]
     matched_word <- tiers$word[vapply(tiers$word, hit_term, logical(1L))]
+    take_linked <- function(items) {
+      out <- list()
+      for (item in items) {
+        ph <- trimws(as.character(item$phrase %||% "")[1L])
+        if (!nzchar(ph) || !hit_term(ph)) {
+          next
+        }
+        out[[length(out) + 1L]] <- list(
+          phrase = ph,
+          from_user = as.character(item$from_user %||% NA_character_)[1L]
+        )
+      }
+      out
+    }
+    matched_syn <- take_linked(syn_items)
+    matched_rel <- take_linked(rel_items)
 
     if (length(matched_action)) {
       score <- 1
@@ -188,6 +221,24 @@
       score <- 0
       tier <- "none"
     }
+    # Explicit tiers stay the user terms. Synonym and related phrases still
+    # count, but only when none of those tiers hit, and not as direct keywords.
+    if (identical(tier, "none") && (length(matched_syn) || length(matched_rel))) {
+      phrases <- c(
+        vapply(matched_syn, function(z) z$phrase, character(1L)),
+        vapply(matched_rel, function(z) z$phrase, character(1L))
+      )
+      n_tok <- vapply(phrases, function(p) {
+        length(strsplit(trimws(p), "\\s+", perl = TRUE)[[1L]])
+      }, integer(1L))
+      if (any(n_tok >= 2L)) {
+        score <- 0.5
+        tier <- "noun"
+      } else {
+        score <- 0.25
+        tier <- "word"
+      }
+    }
 
     unmatched <- character()
     if (!length(matched_action) && !length(matched_noun) && !length(matched_word)) {
@@ -201,8 +252,8 @@
       matched_noun_phrases = matched_noun,
       matched_words = matched_word,
       matched_keywords = unique(c(matched_action, matched_noun, matched_word)),
-      matched_synonym = list(),
-      matched_related = list(),
+      matched_synonym = matched_syn,
+      matched_related = matched_rel,
       unmatched_keywords = unmatched,
       matched_context = character()
     )

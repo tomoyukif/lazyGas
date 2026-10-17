@@ -427,6 +427,8 @@ collectGeneEvidence <- function(gene_ids,
         ),
         matched_words = as.character(det$matched_words %||% character()),
         matched_keywords = as.character(det$matched_keywords %||% character()),
+        matched_synonym = det$matched_synonym %||% list(),
+        matched_related = det$matched_related %||% list(),
         unmatched_keywords = as.character(det$unmatched_keywords %||% character()),
         match_method = if (kw > 0) "annotation_tier" else "none"
       )

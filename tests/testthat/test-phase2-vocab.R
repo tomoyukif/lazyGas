@@ -199,3 +199,49 @@ test_that("A2 linked phrase cap is 20", {
   )
   expect_lte(length(out), 20L)
 })
+
+test_that("explicit tiers still score synonym and related phrase hits", {
+  skip_if_not_installed("lazyGas")
+  q <- structure(
+    list(
+      trait_text = "leaf width",
+      trait_keywords = "leaf width",
+      tissues = character(),
+      developmental_stage = character(),
+      conditions = character(),
+      species = NULL,
+      synonym_phrases = list(
+        list(phrase = "organ width", from_user = "leaf width", source = "llm")
+      ),
+      related_phrases = list(
+        list(phrase = "blade", from_user = "leaf width", source = "llm")
+      ),
+      action_phrases = "regulate leaf width",
+      noun_phrases = "leaf width",
+      words = "lamina",
+      query_id = "pq_syn_tier",
+      parsed_by = "llm"
+    ),
+    class = c("PhenotypeQuery", "list")
+  )
+  syn_only <- lazyGas:::.annotation_tier_score_details(
+    "mutant shows altered organ width",
+    q
+  )[[1L]]
+  expect_equal(syn_only$keyword_score, 0.5)
+  expect_equal(syn_only$matched_keywords, character())
+  expect_equal(syn_only$matched_synonym[[1L]]$phrase, "organ width")
+  rel_only <- lazyGas:::.annotation_tier_score_details(
+    "the blade is narrow",
+    q
+  )[[1L]]
+  expect_equal(rel_only$keyword_score, 0.25)
+  expect_equal(rel_only$matched_related[[1L]]$phrase, "blade")
+  direct <- lazyGas:::.annotation_tier_score_details(
+    "regulate leaf width via organ width",
+    q
+  )[[1L]]
+  expect_equal(direct$keyword_score, 1)
+  expect_true("regulate leaf width" %in% direct$matched_keywords)
+  expect_equal(direct$matched_synonym[[1L]]$phrase, "organ width")
+})

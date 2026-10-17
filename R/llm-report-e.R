@@ -76,9 +76,18 @@
     domains = {
       doms <- payload$domains %||% list()
       if (!length(doms)) {
-        paste0("No domain annotations for ", gid, ".")
+        paste0("No variant-overlapping domains for ", gid, ".")
       } else {
-        paste0("Domain annotations present for ", gid, " (see coded list).")
+        bits <- vapply(doms, function(d) {
+          nm <- as.character(d$name %||% "")[1L]
+          imp <- as.character(d$worst_overlapping_impact %||% "")[1L]
+          if (nzchar(imp)) paste0(nm, " (", imp, ")") else nm
+        }, character(1L))
+        bits <- bits[nzchar(bits)]
+        paste0(
+          "Variant-overlapping domains for ", gid, ": ",
+          paste(bits, collapse = "; "), "."
+        )
       }
     },
     summary = {
@@ -707,9 +716,7 @@
 }
 
 #' @keywords internal
-.e2_build_payload <- function(gene_id, name = NULL, snpeff_gene = NULL,
-                              domain_overlaps = list(),
-                              domain_id_match_rate = NA_real_) {
+.e2_build_payload <- function(gene_id, name = NULL, snpeff_gene = NULL) {
   ic <- .e2_impact_counts(snpeff_gene)
   list(
     Gene_ID = gene_id,
@@ -719,9 +726,7 @@
     MODERATE = unname(ic$counts[["MODERATE"]]),
     LOW = unname(ic$counts[["LOW"]]),
     MODIFIER = unname(ic$counts[["MODIFIER"]]),
-    domain_overlaps = domain_overlaps,
-    high_effects = ic$high_effects,
-    domain_id_match_rate = domain_id_match_rate
+    high_effects = ic$high_effects
   )
 }
 
@@ -735,9 +740,7 @@
     MODERATE = .e_count_band(payload$MODERATE),
     LOW = .e_count_band(payload$LOW),
     MODIFIER = .e_count_band(payload$MODIFIER),
-    high_effects = payload$high_effects,
-    domain_overlaps = payload$domain_overlaps,
-    domain_match = .e4_band(payload$domain_id_match_rate)
+    high_effects = payload$high_effects
   )
   sys <- paste(
     "You summarize SnpEff variant effects for one gene.",
@@ -1594,6 +1597,90 @@
 
 # ---- E5 / E6 / E7 parsers ----
 
+#' Query phrases used to keep GO / KEGG names
+#'
+#' Action, noun, and word tiers plus synonym and related phrases.
+#' \code{NULL} query means no name filter.
+#' @keywords internal
+.e_query_match_phrases <- function(query) {
+  if (is.null(query)) {
+    return(NULL)
+  }
+  as_phrases <- function(x) {
+    if (is.null(x) || !length(x)) {
+      return(character())
+    }
+    if (is.data.frame(x)) {
+      x <- lapply(seq_len(nrow(x)), function(i) as.list(x[i, , drop = FALSE]))
+    }
+    if (is.list(x) && !is.character(x)) {
+      return(.phenotype_linked_phrase_strings(x))
+    }
+    as.character(x)
+  }
+  if (is.character(query)) {
+    return(.filter_keyword_terms(query))
+  }
+  .filter_keyword_terms(c(
+    as_phrases(query$action_phrases),
+    as_phrases(query$noun_phrases),
+    as_phrases(query$words),
+    as_phrases(query$synonym_phrases),
+    as_phrases(query$related_phrases)
+  ))
+}
+
+#' Names that contain a query phrase as a whole word or phrase
+#' @keywords internal
+.e_names_matching_phrases <- function(names, phrases) {
+  names <- unique(as.character(names %||% character()))
+  names <- names[!is.na(names) & nzchar(names)]
+  if (!length(names) || is.null(phrases) || !length(phrases)) {
+    return(character())
+  }
+  hit <- vapply(names, function(nm) {
+    any(vapply(phrases, function(ph) {
+      isTRUE(.keyword_term_matches(nm, ph, ignore.case = TRUE)[1L])
+    }, logical(1L)))
+  }, logical(1L))
+  names[hit]
+}
+
+#' Drop GO / KEGG names that do not match the phenotype query
+#'
+#' \code{llm_skip} is set when a query was supplied and nothing matched.
+#' Unfiltered payloads (no query) are returned unchanged.
+#' @keywords internal
+.e_restrict_payload_to_query <- function(payload, query, field = c("terms", "entries")) {
+  if (is.null(query) || is.null(payload)) {
+    return(payload)
+  }
+  field <- match.arg(field)
+  phrases <- .e_query_match_phrases(query)
+  if (identical(field, "terms")) {
+    matched <- .e_names_matching_phrases(payload$terms, phrases)
+    payload$terms <- matched
+    payload$go_ids <- NULL
+    payload$ancestor_terms <- NULL
+    n_keep <- length(matched)
+  } else {
+    entries <- payload$entries %||% list()
+    nms <- if (length(entries)) {
+      vapply(entries, function(e) as.character(e$name)[1L], character(1L))
+    } else {
+      character()
+    }
+    matched <- .e_names_matching_phrases(nms, phrases)
+    payload$entries <- entries[nms %in% matched]
+    payload$kegg_ids <- NULL
+    n_keep <- length(payload$entries)
+  }
+  payload$trait_overlap <- NULL
+  payload$query_matched <- TRUE
+  payload$llm_skip <- n_keep < 1L
+  payload
+}
+
 #' @keywords internal
 .e_ann_cols_by_class <- function(ann_map, class) {
   if (is.null(ann_map)) {
@@ -1632,7 +1719,8 @@
                               download = TRUE,
                               trait_text = NULL,
                               hops = .GO_ANCESTOR_HOPS_DEFAULT,
-                              generic_ids = NULL) {
+                              generic_ids = NULL,
+                              query = NULL) {
   tokens <- character()
   if (!is.null(ann_row) && length(go_cols)) {
     for (cn in go_cols) {
@@ -1675,17 +1763,26 @@
   }
   # Metadata only: callers strip this before the LLM call (M14)
   payload$enrichment_meta <- enr$meta
-  payload
+  .e_restrict_payload_to_query(payload, query, "terms")
 }
 
 #' @keywords internal
 .e5_prompts <- function(payload) {
   payload$enrichment_meta <- NULL
+  payload$llm_skip <- NULL
+  matched <- isTRUE(payload$query_matched)
+  payload$query_matched <- NULL
+  match_rule <- if (matched) {
+    "These terms matched the phenotype query. Summarize only these names."
+  } else {
+    ""
+  }
   sys <- paste(
     "You summarize GO terms for one gene. Use only provided term names/IDs.",
     "ancestor_terms are broader parent categories (context only): never say",
     "the gene is annotated to them. trait_overlap is a code-computed",
     "lexical overlap with the trait (use its band words; do not rank genes).",
+    match_rule,
     .e_no_digits_prose_rule(),
     "Return JSON only: {\"go\": \"...\"}."
   )
@@ -1704,7 +1801,8 @@
                               kegg_cols = character(),
                               cache_dir = NULL,
                               download = TRUE,
-                              trait_text = NULL) {
+                              trait_text = NULL,
+                              query = NULL) {
   tokens <- character()
   if (!is.null(ann_row) && length(kegg_cols)) {
     for (cn in kegg_cols) {
@@ -1743,17 +1841,26 @@
     payload$trait_overlap <- enr$trait_overlap
   }
   payload$enrichment_meta <- enr$meta
-  payload
+  .e_restrict_payload_to_query(payload, query, "entries")
 }
 
 #' @keywords internal
 .e6_prompts <- function(payload) {
   payload$enrichment_meta <- NULL
+  payload$llm_skip <- NULL
+  matched <- isTRUE(payload$query_matched)
+  payload$query_matched <- NULL
+  match_rule <- if (matched) {
+    "These entries matched the phenotype query. Summarize only these names."
+  } else {
+    ""
+  }
   sys <- paste(
     "You summarize KEGG pathway/KO/EC annotations for one gene.",
     "Use only provided entry names/IDs.",
     "trait_overlap is a code-computed lexical overlap with the trait",
     "(use its band words; do not rank genes).",
+    match_rule,
     .e_no_digits_prose_rule(),
     "Return JSON only: {\"kegg\": \"...\"}."
   )
@@ -1765,30 +1872,30 @@
   list(system = sys, user = user, return_key = "kegg")
 }
 
+#' Domains whose amino-acid interval contains a SnpEff variant
+#'
+#' Annotation-table Pfam/InterPro lists are not sent. Only overlap rows from
+#' \code{.e2_domain_overlaps()} are narrated.
 #' @keywords internal
 .e7_build_payload <- function(gene_id,
                               name = NULL,
-                              ann_row = NULL,
-                              dom_cols = character(),
-                              cache_dir = NULL,
-                              pfam_path = NULL,
-                              interpro_path = NULL,
-                              download = TRUE) {
-  tokens <- character()
-  if (!is.null(ann_row) && length(dom_cols)) {
-    for (cn in dom_cols) {
-      if (cn %in% names(ann_row)) {
-        tokens <- c(tokens, .e_cell_tokens(ann_row[[cn]]))
-      }
-    }
+                              domain_overlaps = NULL) {
+  overlaps <- domain_overlaps %||% list()
+  if (!length(overlaps)) {
+    return(NULL)
   }
-  domains <- .e7_resolve_domains(
-    tokens,
-    cache_dir = cache_dir,
-    pfam_path = pfam_path,
-    interpro_path = interpro_path,
-    download = download
-  )
+  domains <- lapply(overlaps, function(d) {
+    list(
+      name = as.character(d$name %||% "")[1L],
+      source = "interpro",
+      worst_overlapping_impact = as.character(
+        d$worst_overlapping_impact %||% ""
+      )[1L]
+    )
+  })
+  domains <- domains[vapply(domains, function(d) {
+    nzchar(d$name) || nzchar(d$worst_overlapping_impact)
+  }, logical(1L))]
   if (!length(domains)) {
     return(NULL)
   }
@@ -1798,8 +1905,10 @@
 #' @keywords internal
 .e7_prompts <- function(payload) {
   sys <- paste(
-    "You summarize protein domain annotations for one gene.",
-    "Use only provided domain names/sources.",
+    "You summarize protein domains that a variant on this gene overlaps.",
+    "Use only the provided domain names and impact labels.",
+    "Do not mention domains absent from the payload.",
+    "Do not describe amino-acid coordinates.",
     .e_no_digits_prose_rule(),
     "Return JSON only: {\"domains\": \"...\"}."
   )
@@ -2112,6 +2221,7 @@
                                    expr_mat = NULL,
                                    sample_map = NULL,
                                    trait_text = NULL,
+                                   query = NULL,
                                    keyword_details = NULL,
                                    peak_id = NULL,
                                    llm = NULL,
@@ -2122,7 +2232,6 @@
   free_cols <- .e_ann_cols_by_class(ann_map, "free_description")
   go_cols <- .e_ann_cols_by_class(ann_map, "go")
   kegg_cols <- .e_ann_cols_by_class(ann_map, "kegg")
-  dom_cols <- .e_ann_cols_by_class(ann_map, "pfam_interpro")
 
   results <- list()
   prose <- list(
@@ -2214,11 +2323,7 @@
     protein_map = protein_map,
     gene_id = gene_id
   )
-  p2 <- .e2_build_payload(
-    gene_id, name, snp_g,
-    domain_overlaps = ov$domain_overlaps %||% list(),
-    domain_id_match_rate = ov$domain_id_match_rate
-  )
+  p2 <- .e2_build_payload(gene_id, name, snp_g)
   # prefer HIGH effects from overlap helper (same as plan)
   if (length(ov$high_effects)) {
     p2$high_effects <- ov$high_effects
@@ -2250,13 +2355,23 @@
     download = id_dl,
     trait_text = trait_text,
     hops = cfg$go_ancestor_hops %||% .GO_ANCESTOR_HOPS_DEFAULT,
-    generic_ids = cfg$go_generic_ids %||% NULL
+    generic_ids = cfg$go_generic_ids %||% NULL,
+    query = query
   )
   go_meta <- .go_kegg_meta_skipped("go")
   if (!is.null(p5)) {
     go_meta <- p5$enrichment_meta %||% go_meta
+    skip_llm <- isTRUE(p5$llm_skip)
     p5$enrichment_meta <- NULL
-    call_ok("go", p5, .e5_prompts(p5))
+    p5$llm_skip <- NULL
+    if (skip_llm) {
+      results$go <- list(
+        gene_id = gene_id, source = "go", ok = FALSE,
+        skipped = TRUE, text = NULL, error = "no_query_match"
+      )
+    } else {
+      call_ok("go", p5, .e5_prompts(p5))
+    }
   } else {
     results$go <- list(skipped = TRUE, text = NULL, source = "go")
   }
@@ -2264,22 +2379,29 @@
     gene_id, name, ann_row, kegg_cols,
     cache_dir = id_cache,
     download = id_dl,
-    trait_text = trait_text
+    trait_text = trait_text,
+    query = query
   )
   kegg_meta <- .go_kegg_meta_skipped("kegg")
   if (!is.null(p6)) {
     kegg_meta <- p6$enrichment_meta %||% kegg_meta
+    skip_llm <- isTRUE(p6$llm_skip)
     p6$enrichment_meta <- NULL
-    call_ok("kegg", p6, .e6_prompts(p6))
+    p6$llm_skip <- NULL
+    if (skip_llm) {
+      results$kegg <- list(
+        gene_id = gene_id, source = "kegg", ok = FALSE,
+        skipped = TRUE, text = NULL, error = "no_query_match"
+      )
+    } else {
+      call_ok("kegg", p6, .e6_prompts(p6))
+    }
   } else {
     results$kegg <- list(skipped = TRUE, text = NULL, source = "kegg")
   }
   p7 <- .e7_build_payload(
-    gene_id, name, ann_row, dom_cols,
-    cache_dir = id_cache,
-    pfam_path = cfg$pfam_path %||% NULL,
-    interpro_path = cfg$interpro_path %||% NULL,
-    download = id_dl
+    gene_id, name,
+    domain_overlaps = ov$domain_overlaps %||% list()
   )
   if (!is.null(p7)) call_ok("domains", p7, .e7_prompts(p7)) else {
     results$domains <- list(skipped = TRUE, text = NULL, source = "domains")
@@ -2407,6 +2529,7 @@
                                interpro = NULL,
                                expr_mat = NULL,
                                trait_text = NULL,
+                               query = NULL,
                                keyword_hits_by_gene = NULL,
                                peak_id = NULL,
                                llm = NULL,
@@ -2477,6 +2600,7 @@
       expr_mat = expr_mat,
       sample_map = sample_map,
       trait_text = trait_text,
+      query = query,
       keyword_details = kh,
       peak_id = peak_id,
       llm = llm,
@@ -2516,6 +2640,36 @@
     ann_column_meta = .ann_column_map_meta(ann_map),
     agentic = lapply(gene_results, function(gr) gr$agentic)
   )
+}
+
+#' Coded list of variant-overlapping domains, shown under Domains
+#' @keywords internal
+.report_domain_overlap_html <- function(overlaps) {
+  overlaps <- overlaps %||% list()
+  if (!length(overlaps)) {
+    return("")
+  }
+  lis <- character()
+  for (d in overlaps) {
+    imp <- as.character(d$worst_overlapping_impact %||% "")[1L]
+    if (!nzchar(imp) || identical(tolower(imp), "none")) {
+      next
+    }
+    lis <- c(
+      lis,
+      sprintf(
+        "<li>%s [%s–%s]: %s</li>\n",
+        .report_escape_html(d$name %||% ""),
+        d$aa_start %||% "?",
+        d$aa_end %||% "?",
+        .report_escape_html(imp)
+      )
+    )
+  }
+  if (!length(lis)) {
+    return("")
+  }
+  paste0("<ul>\n", paste(lis, collapse = ""), "</ul>\n")
 }
 
 #' HTML for E evidence (B2 section order)
@@ -2597,45 +2751,18 @@
         "</ul>\n"
       )
     )
-    if (length(coded$domain_overlaps) || length(coded$high_effects)) {
-      dom_lis <- character()
-      if (length(coded$domain_overlaps)) {
-        for (d in coded$domain_overlaps) {
-          imp <- as.character(d$worst_overlapping_impact %||% "")[1L]
-          if (!nzchar(imp) || identical(tolower(imp), "none")) {
-            next
-          }
-          dom_lis <- c(
-            dom_lis,
-            sprintf(
-              "<li>%s [%s–%s]: %s</li>\n",
-              .report_escape_html(d$name %||% ""),
-              d$aa_start %||% "?",
-              d$aa_end %||% "?",
-              .report_escape_html(imp)
-            )
-          )
-        }
-      }
-      hi_lis <- character()
-      if (length(coded$high_effects)) {
-        hi_lis <- vapply(coded$high_effects, function(h) {
-          sprintf(
-            "<li>HIGH: %s %s</li>\n",
-            .report_escape_html(h$effect %||% ""),
-            .report_escape_html(h$hgvs_p %||% "")
-          )
-        }, character(1L))
-      }
-      if (length(dom_lis) || length(hi_lis)) {
+    if (length(coded$high_effects)) {
+      hi_lis <- vapply(coded$high_effects, function(h) {
+        sprintf(
+          "<li>HIGH: %s %s</li>\n",
+          .report_escape_html(h$effect %||% ""),
+          .report_escape_html(h$hgvs_p %||% "")
+        )
+      }, character(1L))
+      if (length(hi_lis)) {
         blocks <- c(
           blocks,
-          paste0(
-            "<ul>\n",
-            paste(dom_lis, collapse = ""),
-            paste(hi_lis, collapse = ""),
-            "</ul>\n"
-          )
+          paste0("<ul>\n", paste(hi_lis, collapse = ""), "</ul>\n")
         )
       }
     }
@@ -2650,16 +2777,26 @@
       "summary", "interpretation", "validity"
     )) {
       res <- gr$results[[src]]
-      if (is.null(res) || isTRUE(res$skipped) || is.null(res$text) || !nzchar(res$text)) {
+      overlap_html <- if (identical(src, "domains")) {
+        .report_domain_overlap_html(coded$domain_overlaps)
+      } else {
+        ""
+      }
+      has_text <- !is.null(res) && !isTRUE(res$skipped) &&
+        !is.null(res$text) && nzchar(res$text)
+      if (!has_text && !nzchar(overlap_html)) {
         next
       }
       lab <- unname(label_map[src]) %||% src
       ground_note <- .e1_grounding_note_html(res$grounding)
-      body <- if (isTRUE(res$needs_review)) {
+      body <- if (!has_text) {
+        ""
+      } else if (isTRUE(res$needs_review)) {
         .eqg_mark_needs_review_html(res$text, res$review_reasons %||% list())
       } else {
         paste0("<p>", .report_escape_html(res$text), "</p>\n")
       }
+      body <- paste0(overlap_html, body)
       blocks <- c(
         blocks,
         paste0(

@@ -35,7 +35,9 @@ test_that("E2/E3 payloads and return keys; E3 has no resolution", {
   p2 <- lazyGas:::.e2_build_payload("G1", "n", snp)
   expect_equal(p2$HIGH, 1L)
   expect_identical(p2$worst_impact, "HIGH")
-  expect_identical(lazyGas:::.e2_prompts(p2)$return_key, "snpeff")
+  pr2 <- lazyGas:::.e2_prompts(p2)
+  expect_identical(pr2$return_key, "snpeff")
+  expect_false(grepl("domain_overlap", pr2$user, fixed = TRUE))
 
   cand <- data.frame(
     Gene_ID = "G1", dist2peak = 100, max_PIP = 0.2, nearest_cs_PIP = 0.15,
@@ -128,6 +130,52 @@ test_that("E5–E7 empty skip; E8/E9/E10 return keys", {
   expect_identical(lazyGas:::.e6_prompts(list())$return_key, "kegg")
   expect_identical(lazyGas:::.e7_prompts(list())$return_key, "domains")
 
+  q <- list(
+    action_phrases = "bind starch",
+    noun_phrases = "grain quality",
+    words = "starch",
+    synonym_phrases = list(list(phrase = "lipid", from_user = "starch")),
+    related_phrases = list(list(phrase = "fatty acid", from_user = "starch"))
+  )
+  hit <- lazyGas:::.e5_build_payload(
+    "G1",
+    ann_row = list(GO = "starch binding; lipid transport; photosynthesis"),
+    go_cols = "GO",
+    download = FALSE,
+    query = q
+  )
+  expect_equal(sort(hit$terms), sort(c("starch binding", "lipid transport")))
+  expect_false(isTRUE(hit$llm_skip))
+  expect_null(hit$go_ids)
+  expect_null(hit$ancestor_terms)
+  pr <- lazyGas:::.e5_prompts(hit)
+  expect_match(pr$system, "matched the phenotype query")
+  expect_false(grepl("photosynthesis", pr$user, fixed = TRUE))
+  expect_false(grepl("query_matched", pr$user, fixed = TRUE))
+
+  miss <- lazyGas:::.e5_build_payload(
+    "G1",
+    ann_row = list(GO = "photosynthesis"),
+    go_cols = "GO",
+    download = FALSE,
+    query = q
+  )
+  expect_true(isTRUE(miss$llm_skip))
+  expect_length(miss$terms, 0L)
+
+  kegg <- lazyGas:::.e6_build_payload(
+    "G1",
+    ann_row = list(
+      KEGG = "starch and sucrose metabolism; photosynthesis"
+    ),
+    kegg_cols = "KEGG",
+    download = FALSE,
+    query = q
+  )
+  kept <- vapply(kegg$entries, function(e) e$name, character(1L))
+  expect_equal(kept, "starch and sucrose metabolism")
+  expect_match(lazyGas:::.e6_prompts(kegg)$system, "matched the phenotype query")
+
   p8 <- lazyGas:::.e8_build_payload(
     "G1", "n",
     prose = list(keywords = "k"),
@@ -157,6 +205,84 @@ test_that("E5–E7 empty skip; E8/E9/E10 return keys", {
   expect_identical(p9$peak$resolution, "low")
   expect_identical(p9$peak$resolution_label, "not resolved")
   expect_identical(lazyGas:::.e9_prompts(p9)$return_key, "validity")
+})
+
+test_that("GO and KEGG keep only names matched by the phenotype query", {
+  q <- structure(
+    list(
+      action_phrases = "synthesize starch",
+      noun_phrases = "starch biosynthesis",
+      words = "starch",
+      synonym_phrases = list(list(phrase = "amylose", from_user = "starch")),
+      related_phrases = list(list(phrase = "endosperm", from_user = "starch"))
+    ),
+    class = c("PhenotypeQuery", "list")
+  )
+  cache <- tempfile("go_cache_")
+  dir.create(cache)
+  p5 <- lazyGas:::.e5_build_payload(
+    "G1",
+    ann_row = list(GO = "starch binding; lipid transport; amylose metabolic process"),
+    go_cols = "GO",
+    cache_dir = cache,
+    download = FALSE,
+    query = q
+  )
+  expect_false(isTRUE(p5$llm_skip))
+  expect_true(all(c("starch binding", "amylose metabolic process") %in% p5$terms))
+  expect_false("lipid transport" %in% p5$terms)
+  expect_null(p5$ancestor_terms)
+  expect_match(lazyGas:::.e5_prompts(p5)$system, "matched the phenotype query")
+
+  kept <- lazyGas:::.e_restrict_payload_to_query(
+    list(
+      entries = list(
+        list(name = "Starch and sucrose metabolism", kind = "pathway"),
+        list(name = "Fatty acid biosynthesis", kind = "pathway")
+      )
+    ),
+    q,
+    "entries"
+  )
+  nms <- vapply(kept$entries, function(e) e$name, character(1L))
+  expect_true(any(grepl("Starch", nms)))
+  expect_false(any(grepl("Fatty", nms)))
+
+  miss <- lazyGas:::.e5_build_payload(
+    "G1",
+    ann_row = list(GO = "lipid transport"),
+    go_cols = "GO",
+    cache_dir = cache,
+    download = FALSE,
+    query = q
+  )
+  expect_true(isTRUE(miss$llm_skip))
+  unlink(cache, recursive = TRUE)
+})
+
+test_that("domains payload is variant overlap, not the annotation-table list", {
+  p7 <- lazyGas:::.e7_build_payload(
+    "G1", "n",
+    domain_overlaps = list(list(
+      name = "Glycosyltransferase",
+      aa_start = 10,
+      aa_end = 40,
+      worst_overlapping_impact = "MODERATE"
+    ))
+  )
+  expect_identical(p7$domains[[1L]]$name, "Glycosyltransferase")
+  expect_identical(p7$domains[[1L]]$worst_overlapping_impact, "MODERATE")
+  expect_null(p7$domains[[1L]]$aa_start)
+  expect_match(lazyGas:::.e7_prompts(p7)$system, "variant")
+  expect_null(lazyGas:::.e7_build_payload("G1", "n", list()))
+  html <- lazyGas:::.report_domain_overlap_html(list(list(
+    name = "Glycosyltransferase",
+    aa_start = 10,
+    aa_end = 40,
+    worst_overlapping_impact = "MODERATE"
+  )))
+  expect_match(html, "Glycosyltransferase")
+  expect_match(html, "MODERATE")
 })
 
 test_that("Yanai tau and B5 number allowlist", {
