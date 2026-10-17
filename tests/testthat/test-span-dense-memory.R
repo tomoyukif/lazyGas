@@ -38,6 +38,22 @@ test_that("trait memory never adds sources", {
   expect_false("annotation" %in% out$sources)
 })
 
+test_that("debate packet keeps every ranked gene", {
+  rp <- data.frame(
+    Gene_ID = c("Os01g0000030", "Os01g0000010", "Os01g0000020"),
+    composite_score = c(0.2, 0.9, 0.7),
+    stringsAsFactors = FALSE
+  )
+  pkt <- buildPeakDebateV1(rp)
+  ids <- vapply(pkt$code_facts$candidates, `[[`, character(1L), "Gene_ID")
+  expect_identical(ids, c("Os01g0000010", "Os01g0000020", "Os01g0000030"))
+  v <- debateJudgeGroundingViolations(
+    "Os01g0000030 remains in the comparison.",
+    pkt$code_facts
+  )
+  expect_false("Os01g0000030" %in% v$bad_genes)
+})
+
 test_that("debate grounding counts invented genes", {
   facts <- list(
     A = list(Gene_ID = "Os01g0000010", rank_within_peak = 1, composite_score = 0.5),
@@ -64,6 +80,9 @@ test_that("runPeakDebateV1 errors without llm settings", {
   )
   pkt <- buildPeakDebateV1(rp)
   expect_true(isTRUE(pkt$ok))
+  expect_length(pkt$code_facts$candidates, 2L)
+  expect_identical(pkt$code_facts$A$Gene_ID, "Os01g0000010")
+  expect_identical(pkt$code_facts$B$Gene_ID, "Os01g0000020")
   expect_error(runPeakDebateV1(pkt, llm = NULL), "requires llm")
   expect_error(runPeakDebateV1(pkt, llm = list()), "requires llm")
 })

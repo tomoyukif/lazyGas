@@ -1,7 +1,34 @@
 ################################################################################
 # Peak debate v1 (idea 7): recommend -> critique -> judge; code-grounded.
 
-#' Build a short A vs B debate packet for one peak (no standing agents)
+#' One ranked gene as a debate fact record
+#' @keywords internal
+.debate_candidate_record <- function(row) {
+  num1 <- function(key) {
+    if (!key %in% names(row)) {
+      return(NA_real_)
+    }
+    v <- suppressWarnings(as.numeric(row[[key]][1L]))
+    if (length(v) != 1L || !is.finite(v)) NA_real_ else v
+  }
+  list(
+    Gene_ID = as.character(row$Gene_ID[1L]),
+    rank_within_peak = num1("rank_within_peak"),
+    composite_score = num1("composite_score"),
+    score_snpeff = num1("score_snpeff"),
+    score_gwas_dist = num1("score_gwas_dist"),
+    score_gwas_peak = num1("score_gwas_peak"),
+    score_annotation = num1("score_annotation"),
+    score_expression = num1("score_expression"),
+    score_finemap = num1("score_finemap")
+  )
+}
+
+#' Build a peak debate packet for the supplied candidate rows
+#'
+#' \code{llm_report()} passes the Candidate list (composite \code{top_n}).
+#' Every supplied row is a comparison candidate. \code{A} and \code{B} repeat
+#' ranks 1 and 2 so earlier callers still find those two.
 #'
 #' @param rank_peak Ranked candidates for one peak.
 #' @param reinterpret_peak Optional peak list from PeakReinterpretation.
@@ -20,32 +47,19 @@ buildPeakDebateV1 <- function(rank_peak,
     rp$rank_within_peak <- seq_len(nrow(rp))
   }
   rp <- rp[order(rp$rank_within_peak, rp$Gene_ID), , drop = FALSE]
-  a <- rp[1L, , drop = FALSE]
-  b <- if (nrow(rp) >= 2L) rp[2L, , drop = FALSE] else NULL
+  rp <- rp[!is.na(rp$Gene_ID) & nzchar(as.character(rp$Gene_ID)), , drop = FALSE]
+  if (!nrow(rp)) {
+    return(list(ok = FALSE, error = "empty_peak"))
+  }
+  rp <- rp[!duplicated(as.character(rp$Gene_ID)), , drop = FALSE]
+  candidates <- lapply(seq_len(nrow(rp)), function(i) {
+    .debate_candidate_record(rp[i, , drop = FALSE])
+  })
 
   code_facts <- list(
-    A = list(
-      Gene_ID = as.character(a$Gene_ID[1L]),
-      rank_within_peak = a$rank_within_peak[1L],
-      composite_score = a$composite_score[1L] %||% NA_real_,
-      score_snpeff = a$score_snpeff[1L] %||% NA_real_,
-      score_gwas_dist = a$score_gwas_dist[1L] %||% NA_real_,
-      score_gwas_peak = a$score_gwas_peak[1L] %||% NA_real_,
-      score_annotation = a$score_annotation[1L] %||% NA_real_
-    ),
-    B = if (!is.null(b)) {
-      list(
-        Gene_ID = as.character(b$Gene_ID[1L]),
-        rank_within_peak = b$rank_within_peak[1L],
-        composite_score = b$composite_score[1L] %||% NA_real_,
-        score_snpeff = b$score_snpeff[1L] %||% NA_real_,
-        score_gwas_dist = b$score_gwas_dist[1L] %||% NA_real_,
-        score_gwas_peak = b$score_gwas_peak[1L] %||% NA_real_,
-        score_annotation = b$score_annotation[1L] %||% NA_real_
-      )
-    } else {
-      NULL
-    },
+    candidates = candidates,
+    A = candidates[[1L]],
+    B = if (length(candidates) >= 2L) candidates[[2L]] else NULL,
     champions = reinterpret_peak$champions %||% NULL,
     conflicts = reinterpret_peak$conflicts %||% NULL,
     claims = claim_table %||% NULL
@@ -71,10 +85,18 @@ buildPeakDebateV1 <- function(rank_peak,
   )
   task <- switch(
     role,
-    recommend = "Argue why A is a reasonable prioritization candidate.",
-    critique = "Argue limitations of A and why B (if any) matters.",
+    recommend = paste(
+      "candidates is the candidate list for this peak.",
+      "Argue why the rank-1 gene is a reasonable prioritization candidate",
+      "relative to the other genes on that list. Do not drop genes below rank 2."
+    ),
+    critique = paste(
+      "Argue limitations of the rank-1 gene and why other genes",
+      "on the candidate list matter. Do not discuss only rank 2."
+    ),
     judge = paste(
-      "Write a short comparison table in prose and a one-sentence conclusion.",
+      "Compare the genes on the candidate list.",
+      "Write a short comparison in prose and a one-sentence conclusion.",
       "Do not declare a unique biological winner."
     ),
     "Comment briefly."
@@ -201,7 +223,14 @@ runPeakDebateV1 <- function(packet, llm) {
 #' @export
 debateJudgeGroundingViolations <- function(text, code_facts) {
   text <- as.character(text %||% "")[1L]
+  candidate_ids <- character()
+  if (!is.null(code_facts$candidates) && length(code_facts$candidates)) {
+    candidate_ids <- vapply(code_facts$candidates, function(rec) {
+      as.character(rec$Gene_ID %||% NA_character_)[1L]
+    }, character(1L))
+  }
   allowed_genes <- unique(na.omit(c(
+    candidate_ids,
     code_facts$A$Gene_ID,
     code_facts$B$Gene_ID,
     if (!is.null(code_facts$champions) && is.data.frame(code_facts$champions)) {
@@ -219,15 +248,9 @@ debateJudgeGroundingViolations <- function(text, code_facts) {
   found_genes <- found_genes[grepl("^(Os|LOC_Os)", found_genes)]
   bad_genes <- setdiff(found_genes, allowed_genes)
 
-  allowed_nums <- unique(stats::na.omit(suppressWarnings(
-    as.numeric(unlist(code_facts$A))
-  )))
-  if (!is.null(code_facts$B)) {
-    allowed_nums <- unique(c(
-      allowed_nums,
-      stats::na.omit(suppressWarnings(as.numeric(unlist(code_facts$B))))
-    ))
-  }
+  allowed_nums <- unique(stats::na.omit(suppressWarnings(as.numeric(unlist(
+    list(code_facts$candidates, code_facts$A, code_facts$B)
+  )))))
   found_nums <- unique(.e_extract_numbers(text))
   bad_nums <- setdiff(found_nums, as.character(allowed_nums))
   # allow integers that appear as ranks already covered; filter empty

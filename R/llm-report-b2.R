@@ -1065,9 +1065,11 @@
   # claim_table stays on e_run for interpretation and debate. It is not
   # rendered: the gene × claim-key grid is not part of the reader report.
   debate_html <- ""
-  if (!is.null(rank_peak) && nrow(rank_peak) >= 1L) {
+  # Same rows as the Candidate list (composite top_n), not the full ranking
+  # and not the larger Evidence gene set.
+  if (!is.null(sub) && nrow(sub) >= 1L) {
     deb <- buildPeakDebateV1(
-      rank_peak = rank_peak,
+      rank_peak = sub,
       reinterpret_peak = reinterpret_peak,
       claim_table = if (!is.null(e_run)) e_run$claim_table else NULL
     )
