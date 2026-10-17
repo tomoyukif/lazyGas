@@ -498,7 +498,7 @@ formatPeakReinterpretation <- function(x,
 
   # HTML (idea 6 display: evidence_refs + empty_reason)
   link_gid <- if (exists(".report_link_gene_id_html", mode = "function")) {
-    function(gid) .report_link_gene_id_html(gid, evidence_gene_ids)
+    function(gid) .report_link_gene_id_html(gid, evidence_gene_ids, peak_id)
   } else {
     function(gid) {
       g <- as.character(gid)[1L]
@@ -526,6 +526,16 @@ formatPeakReinterpretation <- function(x,
     }
     parts <- strsplit(r, ";", fixed = TRUE)[[1L]]
     parts <- parts[nzchar(parts)]
+    pk <- as.character(peak_id %||% "")[1L]
+    if (nzchar(pk) && !is.na(pk)) {
+      pk <- gsub("[^A-Za-z0-9_-]", "_", pk)
+      parts <- sub(
+        "^evidence-gene-(?!p[A-Za-z0-9_-]+-)",
+        paste0("evidence-gene-p", pk, "-"),
+        parts,
+        perl = TRUE
+      )
+    }
     if (!length(parts)) {
       return("")
     }

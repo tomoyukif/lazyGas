@@ -302,7 +302,7 @@ explainPhenotypeCandidates <- function(rank_result,
 #' \dQuote{Genes in candidate region} is the CS∩GFF count from E-path
 #' \code{gff_windows} overlapping the peak region (not Candidate list rows
 #' and not Evidence \code{gene_select} size). Gene_ID cells in Hypothesis
-#' cards and the Candidate table link to \code{#evidence-gene-<Gene_ID>}
+#' cards and the Candidate table link to \code{#evidence-gene-p<peak>-<Gene_ID>}
 #' when that gene has an Evidence block on the same peak. Report chrome
 #' (headings, tables, CS comments) is always English. \code{language = "ja"}
 #' only translates LLM-generated per-gene prose (keywords / expression /

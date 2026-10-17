@@ -251,17 +251,25 @@
 #' @keywords internal
 #' HTML id for an Evidence gene heading
 #' @keywords internal
-.report_evidence_anchor_id <- function(gene_id) {
+.report_evidence_anchor_id <- function(gene_id, peak_id = NULL) {
   gid <- as.character(gene_id)[1L]
   if (!nzchar(gid) || is.na(gid)) {
     return("evidence-gene-unknown")
   }
-  paste0("evidence-gene-", gsub("[^A-Za-z0-9_-]", "_", gid))
+  gene <- gsub("[^A-Za-z0-9_-]", "_", gid)
+  pk <- as.character(peak_id %||% "")[1L]
+  if (!nzchar(pk) || is.na(pk)) {
+    return(paste0("evidence-gene-", gene))
+  }
+  pk <- gsub("[^A-Za-z0-9_-]", "_", pk)
+  paste0("evidence-gene-p", pk, "-", gene)
 }
 
 #' Gene_ID cell: link to Evidence heading when that gene has Evidence
 #' @keywords internal
-.report_link_gene_id_html <- function(gene_id, evidence_gene_ids = NULL) {
+.report_link_gene_id_html <- function(gene_id,
+                                        evidence_gene_ids = NULL,
+                                        peak_id = NULL) {
   gid <- as.character(gene_id)[1L]
   if (!nzchar(gid) || is.na(gid)) {
     return(.report_escape_html("(none)"))
@@ -271,7 +279,7 @@
   if (length(ev) && gid %in% ev) {
     return(sprintf(
       "<a href=\"#%s\">%s</a>",
-      .report_escape_html(.report_evidence_anchor_id(gid)),
+      .report_escape_html(.report_evidence_anchor_id(gid, peak_id)),
       esc
     ))
   }
@@ -345,7 +353,8 @@
 .report_candidate_table_html <- function(rank_sub,
                                          sources,
                                          language = "en",
-                                         evidence_gene_ids = NULL) {
+                                         evidence_gene_ids = NULL,
+                                         peak_id = NULL) {
   ui <- .report_i18n(language)
   sources <- intersect(as.character(sources), .EVIDENCE_SOURCE_CHOICES)
   if (!length(sources)) {
@@ -373,7 +382,7 @@
   body_rows <- character(nrow(rank_sub))
   for (i in seq_len(nrow(rank_sub))) {
     cells <- c(
-      .report_link_gene_id_html(rank_sub$Gene_ID[i], evidence_gene_ids),
+      .report_link_gene_id_html(rank_sub$Gene_ID[i], evidence_gene_ids, peak_id),
       .report_escape_html(.report_name_cell(rank_sub$Name[i])),
       .report_fmt_score(unlist(rank_sub[i, score_cols, drop = TRUE])),
       .report_fmt_score(rank_sub$composite_score[i])
@@ -831,7 +840,8 @@
                                   query,
                                   language = "en",
                                   llm = NULL,
-                                  selection_map = NULL) {
+                                  selection_map = NULL,
+                                  peak_id = NULL) {
   ui <- .report_i18n(language)
   if (!nrow(rank_sub)) {
     return(paste0("<p>", .report_escape_html("(no genes)"), "</p>\n"))
@@ -910,7 +920,7 @@
     parts <- c(
       parts,
       paste0(
-        "<h4 id=\"", .report_escape_html(.report_evidence_anchor_id(gid)), "\">",
+        "<h4 id=\"", .report_escape_html(.report_evidence_anchor_id(gid, peak_id)), "\">",
         .report_escape_html(title), "</h4>\n",
         .report_evidence_selection_note_html(
           gid,
@@ -1040,14 +1050,15 @@
     e_run$selection <- selection_map
   }
   evidence_html <- if (!is.null(e_run)) {
-    .report_evidence_html_e(e_run, language = language)
+    .report_evidence_html_e(e_run, language = language, peak_id = peak_id)
   } else {
     .report_evidence_html(
       rank_sub = evidence_src,
       query = query,
       language = language,
       llm = llm,
-      selection_map = selection_map
+      selection_map = selection_map,
+      peak_id = peak_id
     )
   }
   hyp_html <- ""
@@ -1056,6 +1067,7 @@
       "<h3>", .report_escape_html(ui$hypothesis_cards), "</h3>\n",
       formatPeakReinterpretation(
         reinterpret_peak,
+        peak_id = peak_id,
         language = language,
         format = "html",
         evidence_gene_ids = evidence_gene_ids
@@ -1091,7 +1103,8 @@
         sub,
         sources = sources,
         language = language,
-        evidence_gene_ids = evidence_gene_ids
+        evidence_gene_ids = evidence_gene_ids,
+        peak_id = peak_id
       )
     } else {
       "<p>(no candidates)</p>\n"

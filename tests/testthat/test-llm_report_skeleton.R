@@ -127,6 +127,10 @@ test_that("evidence gene anchors and region gene counts", {
     "evidence-gene-Os01g0846450"
   )
   expect_equal(
+    lazyGas:::.report_evidence_anchor_id("Os01g0846450", peak_id = 2),
+    "evidence-gene-p2-Os01g0846450"
+  )
+  expect_equal(
     lazyGas:::.report_evidence_anchor_id("Olon:gene"),
     "evidence-gene-Olon_gene"
   )

@@ -2520,7 +2520,7 @@
 
 #' HTML for E evidence (B2 section order)
 #' @keywords internal
-.report_evidence_html_e <- function(e_run, language = "en") {
+.report_evidence_html_e <- function(e_run, language = "en", peak_id = NULL) {
   ui <- .report_i18n(language)
   if (is.null(e_run) || !nrow(e_run$genes)) {
     return(paste0("<p>", .report_escape_html("(no genes)"), "</p>\n"))
@@ -2672,7 +2672,7 @@
     parts <- c(
       parts,
       paste0(
-        "<h4 id=\"", .report_escape_html(.report_evidence_anchor_id(gid)), "\">",
+        "<h4 id=\"", .report_escape_html(.report_evidence_anchor_id(gid, peak_id)), "\">",
         .report_escape_html(title), "</h4>\n",
         .report_evidence_selection_note_html(
           gid,
