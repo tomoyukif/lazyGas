@@ -71,7 +71,14 @@
     return(NULL)
   }
   fix_sys <- paste(
-    "Rewrite the sentence so every number appears in the allowed list.",
+    "Edit the sentence only to remove numbers that are not in the allowed list.",
+    "A number that is already in the sentence may stay only when it is also in",
+    "the allowed list and it still describes the same fact.",
+    "Do not insert any allowed number that the sentence does not already contain.",
+    "Do not move a number onto a pathway, tissue, process, or gene it does not measure.",
+    "If a magnitude cannot be kept, delete it or replace that magnitude with a",
+    "category word (high / moderate / low / near / far / one / few / several / many).",
+    "Do not use LaTeX, math delimiters, or \\text.",
     "Do not invent pathways or quantities. Return JSON only:",
     paste0("{\"", return_key, "\": \"...\"}.")
   )

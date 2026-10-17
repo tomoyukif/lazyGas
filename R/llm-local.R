@@ -96,6 +96,35 @@ llmChat <- function(messages,
   as.character(resp$message$content)
 }
 
+#' Append one LLM call (step, prompts, response) as a JSON line
+#'
+#' No-op when \code{log_path} is NULL or empty. Each call opens the file in
+#' append mode and closes it, so earlier lines survive a crash mid-run.
+#' @keywords internal
+.llm_append_call_log <- function(log_path, record) {
+  if (is.null(log_path) || !length(log_path) ||
+      !nzchar(as.character(log_path)[1L])) {
+    return(invisible(NULL))
+  }
+  log_path <- path.expand(as.character(log_path)[1L])
+  dir.create(dirname(log_path), recursive = TRUE, showWarnings = FALSE)
+  if (is.null(record$time) || !nzchar(as.character(record$time %||% "")[1L])) {
+    record$time <- format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3%z")
+  }
+  line <- jsonlite::toJSON(
+    record,
+    auto_unbox = TRUE,
+    null = "null",
+    na = "null"
+  )
+  line <- paste(as.character(line), collapse = "")
+  con <- file(log_path, open = "a", encoding = "UTF-8")
+  on.exit(close(con), add = TRUE)
+  writeLines(line, con, sep = "\n", useBytes = FALSE)
+  flush(con)
+  invisible(log_path)
+}
+
 #' One constrained-output scrutiny pass: prior answer + rules → LLM
 #'
 #' Used when a restricted generation step produced invalid output. Sends the
@@ -114,7 +143,9 @@ llmChat <- function(messages,
                                prior_output,
                                problems = character(),
                                extra_user = NULL,
-                               timeout = NULL) {
+                               timeout = NULL,
+                               log_path = NULL,
+                               log_fields = list()) {
   if (is.null(llm) || is.null(llm$model)) {
     return(simpleError("llm_scrutiny: missing llm settings"))
   }
@@ -141,7 +172,7 @@ llmChat <- function(messages,
     user <- paste0(user, "\n\nAdditional context:\n", as.character(extra_user)[1L])
   }
   to <- timeout %||% llm$timeout %||% 120
-  tryCatch(
+  raw <- tryCatch(
     llmChat(
       messages = list(
         list(role = "system", content = sys),
@@ -154,6 +185,15 @@ llmChat <- function(messages,
     ),
     error = function(e) e
   )
+  fields <- log_fields %||% list()
+  fields$step <- "schema_scrutiny"
+  fields$model <- llm$model %||% NULL
+  fields$system <- sys
+  fields$user <- user
+  fields$response <- if (inherits(raw, "error")) NULL else as.character(raw)[1L]
+  fields$error <- if (inherits(raw, "error")) conditionMessage(raw) else NULL
+  .llm_append_call_log(log_path, fields)
+  raw
 }
 
 #' Explain ranked phenotype candidates using a local LLM
@@ -773,6 +813,7 @@ llm_report <- function(object,
         trait_text = query$trait_text %||% query$text %||% pheno_name,
         keyword_hits_by_gene = kw_hits,
         peak_id = pid,
+        pheno = pheno_name,
         llm = llm,
         resolution = resolution,
         top_n = e_top,

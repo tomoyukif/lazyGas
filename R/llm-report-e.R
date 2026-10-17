@@ -378,6 +378,8 @@
 #'
 #' The sentence-level quality gate is not called here. [.e_quality_gate_check()]
 #' remains defined for a later reconnection after the NLI threshold is retuned.
+#' When \code{log_path} is set, each model call is appended as one JSON line
+#' (step, prompts, response) before the function returns.
 #' @keywords internal
 .e_call_source <- function(source,
                            gene_id,
@@ -385,7 +387,10 @@
                            system_prompt,
                            user_prompt,
                            return_key,
-                           llm) {
+                           llm,
+                           log_path = NULL,
+                           peak_id = NULL,
+                           pheno = NULL) {
   out <- list(
     gene_id = gene_id,
     source = source,
@@ -404,6 +409,14 @@
     )
   }
   message("E: LLM ", source, " for ", gene_id, "...")
+  log_fields <- list(
+    pheno = if (is.null(pheno)) NULL else as.character(pheno)[1L],
+    peak_id = if (is.null(peak_id)) NULL else as.character(peak_id)[1L],
+    gene_id = as.character(gene_id)[1L],
+    source = as.character(source)[1L],
+    return_key = as.character(return_key)[1L],
+    model = llm$model %||% NULL
+  )
   raw <- tryCatch(
     llmChat(
       messages = list(
@@ -416,6 +429,19 @@
       timeout = llm$timeout %||% 600
     ),
     error = function(e) e
+  )
+  .llm_append_call_log(
+    log_path,
+    c(
+      log_fields,
+      list(
+        step = "generate",
+        system = as.character(system_prompt)[1L],
+        user = as.character(user_prompt)[1L],
+        response = if (inherits(raw, "error")) NULL else as.character(raw)[1L],
+        error = if (inherits(raw, "error")) conditionMessage(raw) else NULL
+      )
+    )
   )
   if (inherits(raw, "error")) {
     message(
@@ -454,7 +480,9 @@
         "invalid JSON or missing/empty key '", return_key, "'"
       ),
       extra_user = as.character(user_prompt)[1L],
-      timeout = llm$timeout %||% 600
+      timeout = llm$timeout %||% 600,
+      log_path = log_path,
+      log_fields = log_fields
     )
     if (!inherits(raw2, "error")) {
       text <- parse_text(raw2)
@@ -2087,7 +2115,9 @@
                                    keyword_details = NULL,
                                    peak_id = NULL,
                                    llm = NULL,
-                                   cfg = list()) {
+                                   cfg = list(),
+                                   log_path = NULL,
+                                   pheno = NULL) {
   ann_row <- .e_ann_row(ann, gene_id)
   free_cols <- .e_ann_cols_by_class(ann_map, "free_description")
   go_cols <- .e_ann_cols_by_class(ann_map, "go")
@@ -2115,7 +2145,10 @@
       system_prompt = prompts$system,
       user_prompt = prompts$user,
       return_key = prompts$return_key,
-      llm = llm
+      llm = llm,
+      log_path = log_path,
+      peak_id = peak_id,
+      pheno = pheno
     )
     results[[source]] <<- res
     if (!is.null(res$text) && source %in% names(prose)) {
@@ -2288,7 +2321,10 @@
   res8 <- .e_call_source(
     "summary", gene_id, p8,
     .e8_prompts(p8)$system, .e8_prompts(p8)$user, "summary",
-    llm
+    llm,
+    log_path = log_path,
+    peak_id = peak_id,
+    pheno = pheno
   )
   results$summary <- res8
 
@@ -2322,7 +2358,10 @@
   res10 <- .e_call_source(
     "interpretation", gene_id, p10,
     .e10_prompts(p10)$system, .e10_prompts(p10)$user, "interpretation",
-    llm
+    llm,
+    log_path = log_path,
+    peak_id = peak_id,
+    pheno = pheno
   )
   res10$plausibility_label <- p10$plausibility_label
   res10$plausibility_meta <- p10$plausibility_meta
@@ -2338,7 +2377,10 @@
   res9 <- .e_call_source(
     "validity", gene_id, p9,
     .e9_prompts(p9)$system, .e9_prompts(p9)$user, "validity",
-    llm
+    llm,
+    log_path = log_path,
+    peak_id = peak_id,
+    pheno = pheno
   )
   results$validity <- res9
 
@@ -2373,7 +2415,8 @@
                                keep_ids = NULL,
                                cfg = list(),
                                gff_windows = NULL,
-                               protein_map = NULL) {
+                               protein_map = NULL,
+                               pheno = NULL) {
   if (is.null(gff_windows) || is.null(protein_map)) {
     tables <- .gff_e_tables(gff, protein_map = protein_map)
     if (is.null(gff_windows)) {
@@ -2405,6 +2448,11 @@
   gene_results <- list()
   b5_failures <- list()
   n_genes <- nrow(genes)
+  log_path <- if (!is.null(work_dir) && nzchar(as.character(work_dir)[1L])) {
+    file.path(work_dir, "llm_calls.jsonl")
+  } else {
+    NULL
+  }
   message("E: ", n_genes, " gene(s) for peak ", peak_id %||% "?")
   for (i in seq_len(n_genes)) {
     gid <- genes$Gene_ID[i]
@@ -2432,7 +2480,9 @@
       keyword_details = kh,
       peak_id = peak_id,
       llm = llm,
-      cfg = cfg
+      cfg = cfg,
+      log_path = log_path,
+      pheno = pheno
     )
     gene_results[[gid]] <- gr
     for (src in names(gr$results)) {
