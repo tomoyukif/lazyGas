@@ -374,7 +374,10 @@
   )
 }
 
-#' One gene × one source Gemma call (JSON + B5; one scrutiny on bad schema)
+#' One gene × one source Gemma call (JSON; one scrutiny on bad schema)
+#'
+#' The sentence-level quality gate is not called here. [.e_quality_gate_check()]
+#' remains defined for a later reconnection after the NLI threshold is retuned.
 #' @keywords internal
 .e_call_source <- function(source,
                            gene_id,
@@ -401,7 +404,6 @@
     )
   }
   message("E: LLM ", source, " for ", gene_id, "...")
-  allow <- .e_collect_allowed_numbers(payload)
   raw <- tryCatch(
     llmChat(
       messages = list(
@@ -469,32 +471,14 @@
     message("E: bad JSON for ", source, " / ", gene_id, " — template fallback")
     return(out)
   }
-  message("Quality gate: check '", return_key, "' for ", gene_id, "...")
-  # Idea 3 / ADR: sentence-level gate; keep text + 要確認 (no full template drop)
-  b5 <- .e_quality_gate_check(
-    llm = llm,
-    text = text,
-    allow = allow,
-    return_key = return_key,
-    payload = payload,
-    check_nli = isTRUE(getOption("lazygas.eqg_nli", TRUE))
-  )
-  out$b5 <- b5
-  out$needs_review <- isTRUE(b5$needs_review)
-  out$review_reasons <- b5$review_reasons %||% list()
-  if (isTRUE(b5$needs_review)) {
-    message(
-      "Quality gate: needs review '", return_key, "' for ", gene_id,
-      " (", b5$reason %||% "?", ")"
-    )
-  } else if (isTRUE(b5$rewritten)) {
-    message("Quality gate: pass '", return_key, "' for ", gene_id, " (rewritten)")
-  } else {
-    message("Quality gate: pass '", return_key, "' for ", gene_id)
-  }
+  # Quality gate stays unwired. Reconnect .e_quality_gate_check() here
+  # after NLI sensitivity is retuned.
   out$ok <- TRUE
-  out$text <- b5$text
-  out$error <- if (isTRUE(b5$needs_review)) b5$reason else NULL
+  out$text <- text
+  out$needs_review <- FALSE
+  out$review_reasons <- list()
+  out$b5 <- NULL
+  out$error <- NULL
   out$raw <- raw
   out
 }

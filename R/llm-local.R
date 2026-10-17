@@ -917,10 +917,11 @@ llm_report <- function(object,
         report_file = basename(report_path),
         b5_failures = as.list(names(e_b5_all)),
         quality_gate_version = "idea3_v1",
+        quality_gate_wired = FALSE,
         b5_numeric_only = FALSE,
         b5_note = paste(
-          "Unified quality gate (idea 3): sentence-level numeric + optional NLI;",
-          "failed sentences kept with 要確認; no full-source English template drop."
+          "Quality gate is not called from llm_report.",
+          "Numeric allowlist and NLI helpers remain defined for later reconnection."
         ),
         created_at = stamp,
         config = e_cfg,
