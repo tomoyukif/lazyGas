@@ -31,8 +31,9 @@
 #' @param expression_matrix,expression_sample_map Required when
 #'   \code{expression} is in \code{sources} (see [readExpressionSampleMap()]).
 #' @param expression_meta Deprecated alias for \code{expression_sample_map}.
-#' @param literature_graph,ortholog_graph Edge tables (\code{from}, \code{to})
-#'   required when the matching source is active (see [collectGeneEvidence()]).
+#' @param literature_graph,ortholog_graph Edge tables (\code{from}, \code{to},
+#'   optional \code{label}). Paths follow \code{from} to \code{to}. Required
+#'   when the matching source is active (see [collectGeneEvidence()]).
 #' @param ortholog_table,ortholog_cols Deprecated; use \code{ortholog_graph}.
 #' @param use_cache Use the companion-store evidence cache.
 #' @param save Save ranked results to the companion store (\code{phenotype_rank}

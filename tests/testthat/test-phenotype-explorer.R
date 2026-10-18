@@ -260,6 +260,53 @@ test_that("network literature/ortholog scores are 1 or 0", {
   expect_equal(ev[["g2"]]$literature$score, 0)
   expect_equal(ev[["g1"]]$ortholog$score, 1)
   expect_equal(ev[["g2"]]$ortholog$score, 0)
+  expect_true(any(grepl("^g1-fruit$", ev[["g1"]]$literature$snippets)))
+})
+
+test_that("labeled literature path is written from gene to the query phrase", {
+  skip_if_not_installed("lazyGas")
+  cand <- data.frame(
+    Gene_ID = "Os01g0846450",
+    Name = "HESO1",
+    stringsAsFactors = FALSE
+  )
+  edges <- data.frame(
+    from = c("Os01g0846450", "AT2G39740", "HEN1"),
+    to = c("AT2G39740", "HEN1", "flowering time"),
+    label = c("orthologous to", "suppressor of", "regulate"),
+    stringsAsFactors = FALSE
+  )
+  q <- .offline_phenotype_query(
+    "heading date",
+    noun_phrases = "flowering time",
+    words = "heading"
+  )
+  ev <- collectGeneEvidence(
+    gene_ids = cand$Gene_ID,
+    query = q,
+    candidate = cand,
+    sources = "literature",
+    literature_graph = edges,
+    use_cache = FALSE
+  )
+  expect_equal(
+    ev[["Os01g0846450"]]$literature$snippets,
+    "Os01g0846450-orthologous to-AT2G39740-suppressor of-HEN1-regulate-flowering time"
+  )
+  row <- data.frame(
+    Gene_ID = "Os01g0846450",
+    evidence_json = as.character(jsonlite::toJSON(
+      ev[["Os01g0846450"]], auto_unbox = TRUE
+    )),
+    stringsAsFactors = FALSE
+  )
+  html <- lazyGas:::.report_network_path_html(row)
+  expect_match(html, "Literature")
+  expect_match(
+    html,
+    "Os01g0846450-orthologous to-AT2G39740-suppressor of-HEN1-regulate-flowering time",
+    fixed = TRUE
+  )
 })
 
 

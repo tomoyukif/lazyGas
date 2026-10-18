@@ -41,6 +41,8 @@
     summary = "Brief summary",
     interpretation = "Integrated interpretation",
     validity = "Brief validity / caveats",
+    literature = "Literature",
+    ortholog = "Ortholog",
     credible_set = "Credible set",
     variants = "variants",
     related_peaks = "Related peaks (grouped)",
@@ -401,6 +403,31 @@
     "</table>\n</div>\n",
     "<p>", .report_escape_html(ui$score_note), "</p>\n"
   )
+}
+
+#' Literature / ortholog path lines for one rank row
+#' @keywords internal
+.report_network_path_html <- function(row) {
+  ev <- .report_row_evidence(row)
+  ui <- .report_i18n()
+  blocks <- character()
+  for (src in c("literature", "ortholog")) {
+    paths <- as.character(unlist(ev[[src]]$snippets %||% character(), use.names = FALSE))
+    paths <- unique(paths[!is.na(paths) & nzchar(paths)])
+    if (!length(paths)) {
+      next
+    }
+    lab <- if (identical(src, "literature")) ui$literature else ui$ortholog
+    blocks <- c(
+      blocks,
+      paste0(
+        "<h5>", .report_escape_html(lab), "</h5>\n<ul>\n",
+        paste0("<li>", .report_escape_html(paths), "</li>\n", collapse = ""),
+        "</ul>\n"
+      )
+    )
+  }
+  paste(blocks, collapse = "")
 }
 
 #' Parse evidence list from a rank row
@@ -895,6 +922,7 @@
     blocks <- c(
       facts$gwas_html,
       facts$snpeff_html,
+      .report_network_path_html(row),
       paste0(
         "<h5>", .report_escape_html(ui$keywords), "</h5>\n",
         "<p>", .report_escape_html(prose$keywords %||% ""), "</p>\n"
@@ -1050,7 +1078,12 @@
     e_run$selection <- selection_map
   }
   evidence_html <- if (!is.null(e_run)) {
-    .report_evidence_html_e(e_run, language = language, peak_id = peak_id)
+    .report_evidence_html_e(
+      e_run,
+      language = language,
+      peak_id = peak_id,
+      rank_sub = evidence_src
+    )
   } else {
     .report_evidence_html(
       rank_sub = evidence_src,

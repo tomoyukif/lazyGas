@@ -2674,7 +2674,10 @@
 
 #' HTML for E evidence (B2 section order)
 #' @keywords internal
-.report_evidence_html_e <- function(e_run, language = "en", peak_id = NULL) {
+.report_evidence_html_e <- function(e_run,
+                                     language = "en",
+                                     peak_id = NULL,
+                                     rank_sub = NULL) {
   ui <- .report_i18n(language)
   if (is.null(e_run) || !nrow(e_run$genes)) {
     return(paste0("<p>", .report_escape_html("(no genes)"), "</p>\n"))
@@ -2771,6 +2774,12 @@
         blocks,
         paste0("<p>", .report_escape_html(gr$results$snpeff$text), "</p>\n")
       )
+    }
+    if (!is.null(rank_sub) && nrow(rank_sub) && "Gene_ID" %in% names(rank_sub)) {
+      hit <- rank_sub[as.character(rank_sub$Gene_ID) == as.character(gid), , drop = FALSE]
+      if (nrow(hit)) {
+        blocks <- c(blocks, .report_network_path_html(hit[1L, , drop = FALSE]))
+      }
     }
     for (src in c(
       "keywords", "expression", "go", "kegg", "domains",

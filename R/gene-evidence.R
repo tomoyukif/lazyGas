@@ -14,8 +14,9 @@
 #' [readExpressionSampleMap()] input are required. When \code{literature} or
 #' \code{ortholog} is among \code{sources}, the matching edge table
 #' (\code{literature_graph} / \code{ortholog_graph} with columns \code{from},
-#' \code{to}) is required; score is 1 if a gene node reaches a phenotype node
-#' on the undirected graph, else 0.
+#' \code{to}, and optional \code{label}) is required; score is 1 if a gene node
+#' reaches a phenotype node by following edges from \code{from} to \code{to},
+#' else 0. A hit records that directed path, with labels, in \code{snippets}.
 #'
 #' @param gene_ids Character vector of gene identifiers.
 #' @param query A [PhenotypeQuery] object or character search string.
@@ -35,8 +36,9 @@
 #'   (or legacy meta \code{data.frame} with a \code{sample} column). Required
 #'   when \code{expression} is in \code{sources}.
 #' @param expression_meta Deprecated alias for \code{expression_sample_map}.
-#' @param literature_graph Path or edge \code{data.frame} (\code{from}, \code{to})
-#'   for the literature network channel. Required when \code{literature} is in
+#' @param literature_graph Path or edge \code{data.frame} (\code{from}, \code{to},
+#'   optional \code{label}) for the literature network channel. Required when
+#'   \code{literature} is in
 #'   \code{sources}.
 #' @param ortholog_graph Path or edge \code{data.frame} (\code{from}, \code{to})
 #'   for the ortholog network channel. Required when \code{ortholog} is in
@@ -1228,9 +1230,17 @@ collectGeneEvidence <- function(gene_ids,
       call. = FALSE
     )
   }
+  label_i <- match("label", nms)
+  labels <- if (is.na(label_i)) {
+    rep("", nrow(graph))
+  } else {
+    trimws(as.character(graph[[label_i]]))
+  }
+  labels[is.na(labels)] <- ""
   edges <- data.frame(
     from = trimws(as.character(graph[[from_i]])),
     to = trimws(as.character(graph[[to_i]])),
+    label = labels,
     stringsAsFactors = FALSE
   )
   keep <- nzchar(edges$from) & nzchar(edges$to) &
@@ -1249,79 +1259,127 @@ collectGeneEvidence <- function(gene_ids,
     n = nrow(edges),
     hash = .evidence_cache_hash(list(
       from = edges$from,
-      to = edges$to
+      to = edges$to,
+      label = edges$label
     ))
   )
 }
 
-#' Build undirected adjacency list from from/to edges
+#' Directed adjacency: from -> list(to, label)
 #' @keywords internal
 .evidence_graph_adjacency <- function(edges) {
   adj <- new.env(parent = emptyenv())
-  add_edge <- function(a, b) {
+  add_edge <- function(a, b, label) {
     if (!exists(a, envir = adj, inherits = FALSE)) {
-      assign(a, character(), envir = adj)
+      assign(a, list(), envir = adj)
     }
     cur <- get(a, envir = adj, inherits = FALSE)
-    if (!b %in% cur) {
-      assign(a, c(cur, b), envir = adj)
-    }
+    cur[[length(cur) + 1L]] <- list(to = b, label = label)
+    assign(a, cur, envir = adj)
   }
+  labels <- if ("label" %in% names(edges)) {
+    as.character(edges$label)
+  } else {
+    rep("", nrow(edges))
+  }
+  labels[is.na(labels)] <- ""
   for (i in seq_len(nrow(edges))) {
     a <- edges$from[[i]]
     b <- edges$to[[i]]
-    if (identical(a, b)) {
+    if (!nzchar(a) || !nzchar(b) || identical(a, b)) {
       next
     }
-    add_edge(a, b)
-    add_edge(b, a)
+    add_edge(a, b, labels[[i]])
   }
   adj
 }
 
-#' BFS: any start reaches any target on undirected adjacency
+#' Join a directed node/label path as node-label-node
 #' @keywords internal
-.evidence_graph_reachable <- function(adj, starts, targets) {
+.evidence_graph_format_path <- function(nodes, labels) {
+  if (!length(nodes)) {
+    return("")
+  }
+  out <- nodes[[1L]]
+  if (length(nodes) == 1L) {
+    return(out)
+  }
+  for (i in seq_len(length(nodes) - 1L)) {
+    lab <- if (length(labels) >= i) labels[[i]] else ""
+    out <- if (nzchar(lab)) {
+      paste0(out, "-", lab, "-", nodes[[i + 1L]])
+    } else {
+      paste0(out, "-", nodes[[i + 1L]])
+    }
+  }
+  out
+}
+
+#' Shortest directed paths from starts to each reached target
+#'
+#' Edges are followed from \code{from} to \code{to}. Each path string is
+#' \code{node-label-node} in that direction.
+#' @keywords internal
+.evidence_graph_paths <- function(adj, starts, targets) {
   starts <- unique(as.character(starts))
   starts <- starts[nzchar(starts) & !is.na(starts)]
   targets <- unique(as.character(targets))
   targets <- targets[nzchar(targets) & !is.na(targets)]
   if (!length(starts) || !length(targets)) {
-    return(FALSE)
+    return(character())
   }
   target_set <- new.env(parent = emptyenv())
   for (t in targets) {
     assign(t, TRUE, envir = target_set)
   }
+  parent <- new.env(parent = emptyenv())
   for (s in starts) {
-    if (exists(s, envir = target_set, inherits = FALSE)) {
-      return(TRUE)
-    }
+    assign(s, list(prev = NA_character_, label = NA_character_), envir = parent)
   }
-  visited <- new.env(parent = emptyenv())
   queue <- starts
   qi <- 1L
   while (qi <= length(queue)) {
     node <- queue[[qi]]
     qi <- qi + 1L
-    if (exists(node, envir = visited, inherits = FALSE)) {
-      next
-    }
-    assign(node, TRUE, envir = visited)
-    if (exists(node, envir = target_set, inherits = FALSE)) {
-      return(TRUE)
-    }
     if (!exists(node, envir = adj, inherits = FALSE)) {
       next
     }
-    nbrs <- get(node, envir = adj, inherits = FALSE)
-    for (nb in nbrs) {
-      if (!exists(nb, envir = visited, inherits = FALSE)) {
-        queue <- c(queue, nb)
+    for (edge in get(node, envir = adj, inherits = FALSE)) {
+      nb <- edge$to
+      if (exists(nb, envir = parent, inherits = FALSE)) {
+        next
       }
+      assign(nb, list(prev = node, label = edge$label), envir = parent)
+      queue <- c(queue, nb)
     }
   }
-  FALSE
+  reconstruct <- function(node) {
+    nodes <- character()
+    labels <- character()
+    cur <- node
+    guard <- 0L
+    while (!is.na(cur) && exists(cur, envir = parent, inherits = FALSE)) {
+      rec <- get(cur, envir = parent, inherits = FALSE)
+      nodes <- c(cur, nodes)
+      if (!is.na(rec$prev)) {
+        labels <- c(rec$label %||% "", labels)
+      }
+      cur <- rec$prev
+      guard <- guard + 1L
+      if (guard > 10000L) {
+        break
+      }
+    }
+    .evidence_graph_format_path(nodes, labels)
+  }
+  paths <- character()
+  for (t in targets) {
+    if (!exists(t, envir = parent, inherits = FALSE)) {
+      next
+    }
+    paths <- c(paths, reconstruct(t))
+  }
+  unique(paths[nzchar(paths)])
 }
 
 #' Gene-side node labels for network evidence
@@ -1360,7 +1418,7 @@ collectGeneEvidence <- function(gene_ids,
   unique(parts[nzchar(parts) & !is.na(parts)])
 }
 
-#' Literature / ortholog network channel (path reachability → 1/0)
+#' Literature / ortholog network channel (directed path → 1/0)
 #' @keywords internal
 .evidence_network_channel <- function(source,
                                       gene_id,
@@ -1371,7 +1429,7 @@ collectGeneEvidence <- function(gene_ids,
     source = source,
     score = 0,
     snippets = character(),
-    details = list(reachable = FALSE, n_edges = nrow(edges))
+    details = list(reachable = FALSE, n_edges = nrow(edges), paths = character())
   )
   gene_nodes <- .evidence_gene_graph_nodes(gene_id, gene_rows)
   pheno_nodes <- .evidence_phenotype_graph_nodes(query)
@@ -1380,21 +1438,18 @@ collectGeneEvidence <- function(gene_ids,
     return(empty)
   }
   adj <- .evidence_graph_adjacency(edges)
-  hit <- .evidence_graph_reachable(adj, gene_nodes, pheno_nodes)
-  if (!isTRUE(hit)) {
+  paths <- .evidence_graph_paths(adj, gene_nodes, pheno_nodes)
+  if (!length(paths)) {
     return(empty)
   }
   list(
     source = source,
     score = 1,
-    snippets = sprintf(
-      "path:%s↔{%s}",
-      paste(gene_nodes, collapse = "|"),
-      paste(utils::head(pheno_nodes, 5L), collapse = ",")
-    ),
+    snippets = paths,
     details = list(
       reachable = TRUE,
       n_edges = nrow(edges),
+      paths = paths,
       gene_nodes = gene_nodes,
       phenotype_nodes = pheno_nodes
     )
