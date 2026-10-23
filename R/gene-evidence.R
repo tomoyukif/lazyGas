@@ -17,6 +17,8 @@
 #' \code{to}, and optional \code{label}) is required; score is 1 if a gene node
 #' reaches a phenotype node by following edges from \code{from} to \code{to},
 #' else 0. A hit records that directed path, with labels, in \code{snippets}.
+#' \code{details$path_relations} records each path with \code{n_edges} and
+#' \code{relation}: \code{direct} for one edge, \code{indirect} for two or more.
 #'
 #' @param gene_ids Character vector of gene identifiers.
 #' @param query A [PhenotypeQuery] object or character search string.
@@ -1318,7 +1320,8 @@ collectGeneEvidence <- function(gene_ids,
 #' Shortest directed paths from starts to each reached target
 #'
 #' Edges are followed from \code{from} to \code{to}. Each path string is
-#' \code{node-label-node} in that direction.
+#' \code{node-label-node} in that direction. \code{n_edges} is the number of
+#' edges on that path.
 #' @keywords internal
 .evidence_graph_paths <- function(adj, starts, targets) {
   starts <- unique(as.character(starts))
@@ -1370,16 +1373,39 @@ collectGeneEvidence <- function(gene_ids,
         break
       }
     }
-    .evidence_graph_format_path(nodes, labels)
+    list(
+      path = .evidence_graph_format_path(nodes, labels),
+      n_edges = length(labels)
+    )
   }
-  paths <- character()
+  out <- data.frame(
+    path = character(),
+    n_edges = integer(),
+    stringsAsFactors = FALSE
+  )
   for (t in targets) {
     if (!exists(t, envir = parent, inherits = FALSE)) {
       next
     }
-    paths <- c(paths, reconstruct(t))
+    rec <- reconstruct(t)
+    if (!nzchar(rec$path)) {
+      next
+    }
+    out <- rbind(
+      out,
+      data.frame(
+        path = rec$path,
+        n_edges = as.integer(rec$n_edges),
+        stringsAsFactors = FALSE
+      )
+    )
   }
-  unique(paths[nzchar(paths)])
+  if (!nrow(out)) {
+    return(out)
+  }
+  out <- out[!duplicated(out$path), , drop = FALSE]
+  rownames(out) <- NULL
+  out
 }
 
 #' Gene-side node labels for network evidence
@@ -1438,18 +1464,27 @@ collectGeneEvidence <- function(gene_ids,
     return(empty)
   }
   adj <- .evidence_graph_adjacency(edges)
-  paths <- .evidence_graph_paths(adj, gene_nodes, pheno_nodes)
-  if (!length(paths)) {
+  found <- .evidence_graph_paths(adj, gene_nodes, pheno_nodes)
+  if (!nrow(found)) {
     return(empty)
   }
+  relations <- lapply(seq_len(nrow(found)), function(i) {
+    n <- as.integer(found$n_edges[i])
+    list(
+      path = as.character(found$path[i]),
+      n_edges = n,
+      relation = if (is.finite(n) && n >= 2L) "indirect" else "direct"
+    )
+  })
   list(
     source = source,
     score = 1,
-    snippets = paths,
+    snippets = as.character(found$path),
     details = list(
       reachable = TRUE,
       n_edges = nrow(edges),
-      paths = paths,
+      paths = as.character(found$path),
+      path_relations = relations,
       gene_nodes = gene_nodes,
       phenotype_nodes = pheno_nodes
     )

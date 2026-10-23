@@ -188,8 +188,9 @@ test_that("E1 grounding rewrites / marks LLM results (no extra LLM call)", {
   expect_equal(g_part$meta$n_discarded, 1L)
 
   g_none <- lazyGas:::.e1_apply_span_grounding(mk(list(bad)), p)
-  expect_identical(g_none$result$grounding$status, "ungrounded")
-  expect_match(g_none$result$text, "Ungrounded")
+  expect_identical(g_none$result$grounding$status, "annotation_summary")
+  expect_match(g_none$result$text, "granule-bound starch synthase")
+  expect_false(grepl("Ungrounded", g_none$result$text))
 
   res_old <- mk(list())
   res_old$raw <- '{"keywords":"old schema prose"}'
@@ -197,9 +198,30 @@ test_that("E1 grounding rewrites / marks LLM results (no extra LLM call)", {
   expect_identical(g_old$result$grounding$status, "claims_missing")
   expect_identical(g_old$result$text, "LLM prose that may mention anything.")
 
-  html <- lazyGas:::.e1_grounding_note_html(g_none$result$grounding)
+  html <- lazyGas:::.e1_grounding_note_html(list(status = "ungrounded"))
   expect_match(html, "Ungrounded")
+  expect_identical(lazyGas:::.e1_grounding_note_html(g_none$result$grounding), "")
   expect_identical(lazyGas:::.e1_grounding_note_html(g_all$result$grounding), "")
+})
+
+test_that("E1 keeps the annotation description when no phenotype keyword matches", {
+  p <- lazyGas:::.e1_build_payload(
+    gene_id = "LOC_Os01g57800",
+    trait_text = "heading date",
+    free_text = "retrotransposon protein, putative, Ty3-gypsy subclass, expressed.",
+    keyword_details = list(matched_keywords = character())
+  )
+  pr <- lazyGas:::.e1_prompts(p)
+  expect_match(pr$system, "even when no phenotype keyword matched")
+  res <- list(
+    gene_id = "LOC_Os01g57800", source = "keywords", ok = TRUE,
+    text = "Ungrounded placeholder.",
+    raw = '{"keywords":"","claims":[]}'
+  )
+  g <- lazyGas:::.e1_apply_span_grounding(res, p)
+  expect_identical(g$result$grounding$status, "annotation_summary")
+  expect_match(g$result$text, "retrotransposon")
+  expect_match(g$result$text, "No phenotype keyword matched")
 })
 
 test_that("E1 LLM call parses claims from the same single call", {

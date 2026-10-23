@@ -261,6 +261,11 @@ test_that("network literature/ortholog scores are 1 or 0", {
   expect_equal(ev[["g1"]]$ortholog$score, 1)
   expect_equal(ev[["g2"]]$ortholog$score, 0)
   expect_true(any(grepl("^g1-fruit$", ev[["g1"]]$literature$snippets)))
+  rels <- ev[["g1"]]$literature$details$path_relations
+  direct <- Filter(function(r) identical(r$path, "g1-fruit"), rels)
+  expect_length(direct, 1L)
+  expect_equal(direct[[1L]]$n_edges, 1L)
+  expect_equal(direct[[1L]]$relation, "direct")
 })
 
 test_that("labeled literature path is written from gene to the query phrase", {
@@ -293,6 +298,9 @@ test_that("labeled literature path is written from gene to the query phrase", {
     ev[["Os01g0846450"]]$literature$snippets,
     "Os01g0846450-orthologous to-AT2G39740-suppressor of-HEN1-regulate-flowering time"
   )
+  rel <- ev[["Os01g0846450"]]$literature$details$path_relations[[1L]]
+  expect_equal(rel$n_edges, 3L)
+  expect_equal(rel$relation, "indirect")
   row <- data.frame(
     Gene_ID = "Os01g0846450",
     evidence_json = as.character(jsonlite::toJSON(
@@ -307,6 +315,16 @@ test_that("labeled literature path is written from gene to the query phrase", {
     "Os01g0846450-orthologous to-AT2G39740-suppressor of-HEN1-regulate-flowering time",
     fixed = TRUE
   )
+  lit <- lazyGas:::.e_literature_relations(row)
+  expect_equal(lit[[1L]]$relation, "indirect")
+  expect_equal(lit[[1L]]$n_edges, 3L)
+  old <- row
+  ev_old <- jsonlite::fromJSON(old$evidence_json, simplifyVector = FALSE)
+  ev_old$literature$details$path_relations <- NULL
+  old$evidence_json <- as.character(jsonlite::toJSON(ev_old, auto_unbox = TRUE))
+  unspecified <- lazyGas:::.e_literature_relations(old)
+  expect_equal(unspecified[[1L]]$relation, "unspecified")
+  expect_true(nzchar(unspecified[[1L]]$path))
 })
 
 

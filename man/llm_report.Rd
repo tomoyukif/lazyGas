@@ -25,6 +25,7 @@ llm_report(
   ann = NULL,
   snpeff = NULL,
   expr_mat = NULL,
+  expression_sample_map = NULL,
   interpro = NULL,
   reinterpret = TRUE,
   reinterpret_rules = reinterpretDefaultRules(),
@@ -65,7 +66,9 @@ SnpEff is optional).}
 peak-local scores via \code{\link[=rankPhenotypeCandidates]{rankPhenotypeCandidates()}}; default \code{NULL}
 uses the top five peaks by lead \code{negLog10P}.}
 
-\item{download_tenor}{Download missing TENOR expression CSVs.}
+\item{download_tenor}{Ignored. Pass \code{expr_mat} and
+\code{expression_sample_map}. Retained so existing calls still parse.
+Use \code{\link[=downloadTenorExpression]{downloadTenorExpression()}} to fetch TENOR.}
 
 \item{candidate}{Optional candidate \code{data.frame} override (must include
 \code{Gene_ID} / peak columns as produced by \code{listCandidate}). When
@@ -90,6 +93,21 @@ recorded in run metadata—no hard stop (user decides). Set
 \code{matrix_scale = "row_zscore"} in explore \code{config.yaml} only when
 the matrix is known Z; then Yanai τ and relative height are suppressed.}
 
+\item{expression_sample_map}{Optional sample map for the expression channel
+and for E4 tissue labels. \code{sample} must match matrix column names.
+Free text in \code{tissue}, \code{stage}, \code{condition}, or \code{organ}
+(for example a TENOR \code{data_description} stored in \code{tissue}) is
+matched to the coarse vocabulary at word boundaries. Column names are
+not used as tissue names when this map is supplied.
+\code{llm_report()} assigns tissue, stage, and condition once, before
+ranking and peak sections, and reuses that table for every peak. Samples
+the coarse list marks as tissue \code{other} are classified in that same
+step: a phrase the LLM accepts as a plant structure, stage, or condition
+is kept as its own label (\code{aleurone} stays \code{aleurone}). A
+coarse-vocabulary hit on that axis is left unchanged. The expression
+ranking score does not use these labels. It matches query tissue and
+stage words as substrings of this raw sample-map text.}
+
 \item{interpro}{Optional InterProScan interval table for E2 domain overlap.}
 
 \item{reinterpret}{If \code{TRUE} (default), build Phase-2 F hypothesis
@@ -108,7 +126,8 @@ cards and select evidence genes via \code{gene_select}.}
 \value{
 A list with \code{html}, \code{markdown} (same HTML string for
 compatibility), \code{path}, \code{meta_path}, \code{rank_csv},
-\code{rank_rds}, \code{verification} (always \code{NULL} until B5),
+\code{rank_rds}, \code{verification} (always \code{NULL}; the quality
+gate is not attached),
 \code{rank_result}, \code{reinterpret}, and \code{query}.
 }
 \description{
@@ -118,7 +137,7 @@ optional Hypothesis cards, scrollable Candidate list, and Evidence frames.
 \dQuote{Genes in candidate region} is the CS∩GFF count from E-path
 \code{gff_windows} overlapping the peak region (not Candidate list rows
 and not Evidence \code{gene_select} size). Gene_ID cells in Hypothesis
-cards and the Candidate table link to \code{#evidence-gene-<Gene_ID>}
+cards and the Candidate table link to \code{#evidence-gene-p<peak>-<Gene_ID>}
 when that gene has an Evidence block on the same peak. Report chrome
 (headings, tables, CS comments) is always English. \code{language = "ja"}
 only translates LLM-generated per-gene prose (keywords / expression /

@@ -9,7 +9,8 @@
 \description{
 When the LLM returned structured claims, discard claims whose quote is not
 in a candidate span. If any were discarded, the keyword prose is rebuilt in
-code from the kept claims; zero kept claims (or no span) is marked ungrounded.
+code from the kept claims. When spans exist but none are kept, the paragraph
+quotes the annotation text. No span at all is marked ungrounded.
 Records \code{grounding}, \code{claims}, \code{claims_discarded} on the result.
 }
 \keyword{internal}

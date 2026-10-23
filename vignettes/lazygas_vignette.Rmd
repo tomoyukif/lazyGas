@@ -924,19 +924,78 @@ scale. If the median per-gene row SD is about `[0.8, 1.2]`, the pipeline
 metrics when the matrix is known row-Z, set `matrix_scale: row_zscore` in
 `config.yaml`.
 
-**B5 numeric grounding** checks digits in each evidence frame against that
-frame’s JSON allowlist only. Failures appear at the end of the peak Evidence
-block and in run metadata. Non-numeric overclaims are **not** verified—B5
-pass does not mean the whole narrative is grounded.
+Pass `expression_sample_map` with the matrix. `sample` must match column
+names. Free text in `tissue`, `stage`, `condition`, or `organ` (a TENOR
+`data_description` may sit in `tissue`) is matched to
+`inst/extdata/expression_coarse_vocab.yaml` at word boundaries. Column names
+stay sample IDs and are not read as tissue names when the map is supplied.
+`llm_report()` assigns these tissue, stage, and condition labels once, before
+ranking and peak sections, and reuses that table for every peak.
 
-**Narrative wording:** phenotype “related” terms are indirect lexical links
-(not phenotype proof; cap 20); composite scores in prose are peak-relative;
+**Caution — first matching word.** On each axis, if several vocabulary terms
+occur in the same text, the one that starts earliest is kept. A longer term
+wins only when both start at the same character. A description that names a
+broad organ before a more specific part is therefore labeled with the earlier
+word: text that begins “shoot system” and later says “flag leaf” is `shoot`,
+not `leaf`. Put the label the report should use first, or shorten the text to
+that term, when this order would misstate the sample. The same earliest-start
+rule applies to names the LLM accepts below.
+
+**Unlisted plant structures.** Samples the coarse list marks as tissue
+`other` are not pooled under that label when the local LLM recognizes a
+leftover phrase. Gene IDs, accessions, and ontology IDs are stripped, and the
+short leftovers are sent once (cached in the explore work directory). A phrase
+accepted as a plant tissue, stage, or condition is stored as its own label, so
+`aleurone` stays `aleurone`. A sample already labeled `shoot` or `leaf` is not
+reclassified, even if a later word is more specific. Person names, methods,
+and generic words are dropped. If the model omits a phrase or the call fails,
+that axis stays `other` or `not_available`.
+
+The expression **ranking** score does not use these coarse labels. A sample
+counts when a query tissue or stage word occurs as a substring of the raw
+sample-map text. `download_tenor` does not fetch expression; pass the matrix
+and the sample map. `downloadTenorExpression()` records `lookup_failed` when
+the RAP-DB feature response is not JSON, and `no_transcript` when that JSON
+has no transcript id.
+
+The sentence-level quality gate is not called from `llm_report()`. The report
+does not rewrite prose onto a numeric allowlist and does not append a
+grounding-failure list. A failed model call, or a reply that is not usable
+JSON, is replaced by a short English template for that source only.
+
+**Narrative wording:** the Keywords / annotation paragraph summarizes the
+free-text annotation even when no phenotype keyword matches, so a description
+such as a retrotransposon stays visible and can count against the gene. The
+keyword score itself stays unmatched. If the keyword claims are empty or do
+not quote a span, and annotation spans exist, the paragraph quotes those
+spans. An Ungrounded note is used only when the annotation text has no span.
+There is no Brief summary section; channel prose goes straight into
+Integrated interpretation. Phenotype “related” terms are indirect
+lexical links (not phenotype proof; cap 20); composite scores in prose are
+peak-relative;
 credible-set `low` resolution means not resolved (QTL reports should note
 Wakefield ABF assumptions).
 
-**HTML navigation:** per peak, Hypothesis cards → Candidate list → Evidence.
-Gene_ID in Hypothesis / Candidate links to `#evidence-gene-<Gene_ID>` when that
-gene has an Evidence block; otherwise plain text. **Genes in candidate region**
+**HTML navigation:** per peak, Hypothesis cards → Peak debate → Candidate list
+→ Evidence. Gene_ID in Hypothesis / Candidate links to
+`#evidence-gene-p<peak_ID>-<Gene_ID>` when that gene has an Evidence block on
+the same peak; otherwise plain text. With `gene_select = "union_all"` (the
+default), the pool is the composite top N plus hypothesis-card champions and
+support genes. On a GWAS report, Evidence is written for genes in that pool
+with a credible-set variant in the SnpEff table, and also for hypothesis-card
+champions that have no such variant. A QTL report uses GFF-window overlap with
+the credible-set interval. A supplied literature or ortholog graph is quoted
+as a directed path (one edge is direct; a longer path is indirect). GO and
+KEGG text keeps names that match the phenotype query, and domain text keeps
+domains that overlap a variant. Peak debate compares the Candidate-list genes
+using each gene's Integrated interpretation. Scores, claim rows, and the code
+Plausibility
+label are not separate inputs. Recommend names one or more genes and the
+reasons. Critique answers contradictions or weak points in those reasons, or
+says when no counterargument holds, and may add another listed gene whose
+interpretation supports it. Judge decides which side is better supported, or
+that they are too close to call, and names one or more priority genes. That
+list is not a determination of the causal gene. **Genes in candidate region**
 is the CS∩GFF count from E-path GFF windows overlapping the peak region—not
 the Candidate list row count and not the Evidence `gene_select` size. Ranked
 genes may appear in the table without overlapping the CS; the count uses

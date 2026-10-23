@@ -55,8 +55,9 @@ when \code{expression} is in \code{sources}.}
 
 \item{expression_meta}{Deprecated alias for \code{expression_sample_map}.}
 
-\item{literature_graph}{Path or edge \code{data.frame} (\code{from}, \code{to})
-for the literature network channel. Required when \code{literature} is in
+\item{literature_graph}{Path or edge \code{data.frame} (\code{from}, \code{to},
+optional \code{label}) for the literature network channel. Required when
+\code{literature} is in
 \code{sources}.}
 
 \item{ortholog_graph}{Path or edge \code{data.frame} (\code{from}, \code{to})
@@ -95,8 +96,11 @@ scoring uses tiered phrase hits (action / noun / word → 1 / 0.5 / 0.25) and
 \code{\link[=readExpressionSampleMap]{readExpressionSampleMap()}} input are required. When \code{literature} or
 \code{ortholog} is among \code{sources}, the matching edge table
 (\code{literature_graph} / \code{ortholog_graph} with columns \code{from},
-\code{to}) is required; score is 1 if a gene node reaches a phenotype node
-on the undirected graph, else 0.
+\code{to}, and optional \code{label}) is required; score is 1 if a gene node
+reaches a phenotype node by following edges from \code{from} to \code{to},
+else 0. A hit records that directed path, with labels, in \code{snippets}.
+\code{details$path_relations} records each path with \code{n_edges} and
+\code{relation}: \code{direct} for one edge, \code{indirect} for two or more.
 }
 \seealso{
 \code{\link[=rankPhenotypeCandidates]{rankPhenotypeCandidates()}}, \code{\link[=readAnnColumnMap]{readAnnColumnMap()}},

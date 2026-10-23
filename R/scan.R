@@ -938,7 +938,12 @@ setMethod("plotManhattan",
     }
     df$genome_x <- numeric()
     df$chr_color <- integer()
-    return(list(df = df, breaks = numeric(), labels = character()))
+    return(list(
+      df = df,
+      breaks = numeric(),
+      labels = character(),
+      boundaries = numeric()
+    ))
   }
   chr_vals <- df[[chr_col]]
   present <- unique(as.character(chr_vals))
@@ -960,6 +965,8 @@ setMethod("plotManhattan",
   labels <- chr_lev
   genome_x <- rep(NA_real_, nrow(df))
   chr_color <- integer(nrow(df))
+  # Midpoint of the gap inserted between consecutive chromosomes.
+  boundaries <- numeric(0)
 
   for (i in seq_along(chr_lev)) {
     ch <- chr_lev[i]
@@ -975,12 +982,14 @@ setMethod("plotManhattan",
     chr_color[idx] <- if (i %% 2L == 1L) 1L else 2L
     breaks[i] <- offset + W / 2
     if (i < length(chr_lev)) {
-      offset <- offset + W + 0.01 * W
+      gap <- 0.01 * W
+      boundaries <- c(boundaries, offset + W + gap / 2)
+      offset <- offset + W + gap
     }
   }
   df$genome_x <- genome_x
   df$chr_color <- factor(chr_color, levels = c(1L, 2L))
-  list(df = df, breaks = breaks, labels = labels)
+  list(df = df, breaks = breaks, labels = labels, boundaries = boundaries)
 }
 
 ## Function to create ggplot object

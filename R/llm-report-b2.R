@@ -38,7 +38,6 @@
     go = "GO",
     kegg = "KEGG",
     domains = "Domains",
-    summary = "Brief summary",
     interpretation = "Integrated interpretation",
     validity = "Brief validity / caveats",
     literature = "Literature",
@@ -249,8 +248,6 @@
   )
 }
 
-#' Candidate score table (scrollable)
-#' @keywords internal
 #' HTML id for an Evidence gene heading
 #' @keywords internal
 .report_evidence_anchor_id <- function(gene_id, peak_id = NULL) {
@@ -1107,16 +1104,27 @@
       )
     )
   }
-  # claim_table stays on e_run for interpretation and debate. It is not
-  # rendered: the gene × claim-key grid is not part of the reader report.
+  # claim_table stays on e_run for per-gene interpretation. It is not
+  # rendered, and it is not a debate input.
   debate_html <- ""
   # Same rows as the Candidate list (composite top_n), not the full ranking
-  # and not the larger Evidence gene set.
+  # and not the larger Evidence gene set. Each row is paired with that gene's
+  # Integrated interpretation when the E path produced one.
   if (!is.null(sub) && nrow(sub) >= 1L) {
+    interps <- NULL
+    if (!is.null(e_run) && length(e_run$gene_results)) {
+      interps <- vapply(e_run$gene_results, function(gr) {
+        txt <- gr$results$interpretation$text
+        if (is.null(txt) || !length(txt)) {
+          ""
+        } else {
+          as.character(txt)[1L]
+        }
+      }, character(1L))
+    }
     deb <- buildPeakDebateV1(
       rank_peak = sub,
-      reinterpret_peak = reinterpret_peak,
-      claim_table = if (!is.null(e_run)) e_run$claim_table else NULL
+      interpretations = interps
     )
     deb <- runPeakDebateV1(deb, llm = llm)
     debate_html <- formatPeakDebateHtml(deb)

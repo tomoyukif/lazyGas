@@ -2,7 +2,7 @@
 % Please edit documentation in R/llm-report-e.R
 \name{.e10_prompts}
 \alias{.e10_prompts}
-\title{Integrated free-form assessment grounded on E1–E8}
+\title{Integrated free-form assessment grounded on E1–E7 and literature}
 \usage{
 .e10_prompts(payload)
 }

@@ -41,7 +41,10 @@ transcript per locus (typically \code{*-01}).}
 \value{
 A data.frame summarizing download status per gene
 (\code{gene_id}, \code{locus_id}, \code{transcript_id}, \code{path},
-\code{status}, \code{n_rows}).
+\code{status}, \code{n_rows}). \code{status} is \code{downloaded},
+\code{cached}, \code{empty}, \code{no_transcript}, or
+\code{lookup_failed}. \code{lookup_failed} means the feature response
+was not JSON. \code{no_transcript} means the JSON listed no transcript.
 }
 \description{
 For each gene ID, resolves RAP-DB locus/transcripts via

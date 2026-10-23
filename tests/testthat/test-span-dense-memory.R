@@ -52,6 +52,47 @@ test_that("debate packet keeps every ranked gene", {
     pkt$code_facts
   )
   expect_false("Os01g0000030" %in% v$bad_genes)
+  expect_false(grepl("composite_score", pkt$recommend_prompt$user, fixed = TRUE))
+  expect_match(pkt$recommend_prompt$user, "Os01g0000030", fixed = TRUE)
+})
+
+test_that("debate compares interpretation text and ignores scores and claims", {
+  rp <- data.frame(
+    Gene_ID = c("Os01g0000010", "Os01g0000020"),
+    rank_within_peak = 1:2,
+    composite_score = c(0.9, 0.7),
+    score_snpeff = c(1, 0),
+    stringsAsFactors = FALSE
+  )
+  interp <- c(
+    Os01g0000010 = "Channels agree on starch synthesis in endosperm.",
+    Os01g0000020 = "Support for the scanned trait is missing."
+  )
+  pkt <- buildPeakDebateV1(
+    rp,
+    reinterpret_peak = list(champions = data.frame(Gene_ID = "Os01g0000020")),
+    claim_table = data.frame(Gene_ID = "Os01g0000010", claim = "secret_claim"),
+    interpretations = interp
+  )
+  user <- pkt$recommend_prompt$user
+  expect_match(user, "starch synthesis in endosperm", fixed = TRUE)
+  expect_false(grepl("composite_score", user, fixed = TRUE))
+  expect_false(grepl("score_snpeff", user, fixed = TRUE))
+  expect_false(grepl("secret_claim", user, fixed = TRUE))
+  expect_false(grepl("champions", user, fixed = TRUE))
+  expect_match(pkt$recommend_prompt$system, "not a determination of the causal gene")
+  expect_match(pkt$critique_prompt$user, "contradiction or a weak point", fixed = TRUE)
+  expect_match(pkt$judge_prompt$user, "too close to call", fixed = TRUE)
+  ok <- debateJudgeGroundingViolations(
+    "Os01g0000010 is the priority candidate.",
+    pkt$code_facts
+  )
+  expect_equal(ok$n_violations, 0L)
+  bad <- debateJudgeGroundingViolations(
+    "Os01g0000010 has PIP 0.99",
+    pkt$code_facts
+  )
+  expect_true("0.99" %in% bad$bad_numbers)
 })
 
 test_that("debate grounding counts invented genes", {

@@ -120,7 +120,7 @@ test_that("SnpEff keeps worst ANN per site; no multi-transcript double-count", {
   expect_equal(as.integer(collapsed$MODERATE[1L]), 0L)
 })
 
-test_that("E5–E7 empty skip; E8/E9/E10 return keys", {
+test_that("E5–E7 empty skip; E9/E10 return keys", {
   expect_null(lazyGas:::.e5_build_payload("G1", ann_row = list(), go_cols = "GO"))
   p5 <- lazyGas:::.e5_build_payload(
     "G1", ann_row = list(GO = "GO:0001; starch binding"), go_cols = "GO"
@@ -176,24 +176,59 @@ test_that("E5–E7 empty skip; E8/E9/E10 return keys", {
   expect_equal(kept, "starch and sucrose metabolism")
   expect_match(lazyGas:::.e6_prompts(kegg)$system, "matched the phenotype query")
 
-  p8 <- lazyGas:::.e8_build_payload(
-    "G1", "n",
-    prose = list(keywords = "k"),
-    coded = list(HIGH = 0L)
-  )
-  expect_identical(lazyGas:::.e8_prompts(p8)$return_key, "summary")
-
   p10 <- lazyGas:::.e10_build_payload(
     gene_id = "G1",
     name = "n",
-    trait_text = "amylose",
+    phenotype = "Amylose content",
     prose = list(keywords = "starch"),
-    summary_text = "brief",
     coded = list(HIGH = 0L, dist2peak_bp = 10)
   )
-  expect_identical(p10$summary, "brief")
+  expect_identical(p10$phenotype, "Amylose content")
   expect_identical(lazyGas:::.e10_prompts(p10)$return_key, "interpretation")
   expect_match(lazyGas:::.e10_prompts(p10)$system, "Plausibility")
+  expect_match(
+    lazyGas:::.e10_prompts(p10)$system,
+    "causal gene for the GWAS peak"
+  )
+  expect_match(lazyGas:::.e10_prompts(p10)$user, "Amylose content", fixed = TRUE)
+  p10$trait_text <- "UNIQUE_QUERY_PHRASE_LIST"
+  expect_false(grepl(
+    "UNIQUE_QUERY_PHRASE_LIST",
+    lazyGas:::.e10_prompts(p10)$user,
+    fixed = TRUE
+  ))
+  p10$hypothesis_views <- list(list(Gene_ID = "OTHER", view = "function"))
+  p10$view_conflicts <- list("OTHER versus G1")
+  pr10 <- lazyGas:::.e10_prompts(p10)
+  expect_match(pr10$system, "this Gene_ID")
+  expect_match(pr10$system, "relation direct means one edge")
+  expect_match(pr10$system, "relation indirect means two or more edges")
+  expect_match(pr10$system, "where the supplied channels agree")
+  expect_match(pr10$system, "similar reading of that channel")
+  expect_match(pr10$system, "actual effect of the variants is unclear")
+  expect_match(pr10$system, "protein's function may be seriously affected")
+  p10$coded$domain_overlaps <- list(list(
+    name = "DNA-binding domain",
+    aa_start = 10,
+    aa_end = 40,
+    worst_overlapping_impact = "HIGH"
+  ))
+  pr_dom <- lazyGas:::.e10_prompts(p10)
+  expect_match(pr_dom$user, "DNA-binding domain", fixed = TRUE)
+  expect_match(pr_dom$user, "HIGH", fixed = TRUE)
+  expect_false(grepl("aa_start", pr_dom$user, fixed = TRUE))
+  expect_false(grepl("category words only", pr10$user, fixed = TRUE))
+  expect_false(grepl("category words only", pr10$system, fixed = TRUE))
+  expect_false(grepl("OTHER", pr10$user, fixed = TRUE))
+  expect_false(grepl("hypothesis_views", pr10$user, fixed = TRUE))
+  p10$literature <- list(list(
+    path = "G1-regulate-flowering time",
+    n_edges = 1L,
+    relation = "direct"
+  ))
+  pr_lit <- lazyGas:::.e10_prompts(p10)
+  expect_match(pr_lit$user, "G1-regulate-flowering time", fixed = TRUE)
+  expect_match(pr_lit$user, "direct", fixed = TRUE)
 
   p9 <- lazyGas:::.e9_build_payload(
     "G1", "n",
@@ -309,6 +344,218 @@ test_that("Yanai tau and B5 number allowlist", {
   expect_match(lazyGas:::.e6_prompts(list(Gene_ID = "G1", entries = list()))$system, "quantitative", ignore.case = TRUE)
 })
 
+test_that("E4 reads sample-map text at word boundaries", {
+  vocab <- lazyGas:::.e4_load_vocab()
+  seedling <- paste(
+    "above-ground seedling; whole tissue:",
+    "shoot system (PO:0009006): days after germination"
+  )
+  axes <- lazyGas:::.e4_axes_from_text(seedling, vocab)
+  expect_identical(axes$tissue, "shoot")
+  expect_identical(axes$stage, "seedling")
+  expect_false(identical(axes$tissue, "seed"))
+  expect_false(identical(axes$tissue, "stem"))
+  expect_identical(
+    lazyGas:::.e4_axes_from_text("flag leaf blade", vocab)$tissue,
+    "leaf"
+  )
+  expect_identical(
+    lazyGas:::.e4_axes_from_text("aleurone layer", vocab)$tissue,
+    "other"
+  )
+  mat_names <- c("s00001", "s00002")
+  mapped <- lazyGas:::.e4_labels_from_sample_map(
+    data.frame(
+      sample = mat_names,
+      tissue = c(seedling, "developing endosperm"),
+      stringsAsFactors = FALSE
+    ),
+    vocab,
+    samples = mat_names
+  )
+  expect_identical(mapped$sample, mat_names)
+  expect_identical(mapped$tissue, c("shoot", "endosperm"))
+  expect_identical(mapped$stage, c("seedling", "not_available"))
+})
+
+test_that("E4 keeps an LLM-accepted tissue out of other", {
+  vocab <- lazyGas:::.e4_load_vocab()
+  text <- paste(
+    "aleurone; 4 h ABA:aleurone layer (PO:0005360):",
+    "abscisic acid exposure (PECO:0007105):SRX332136:",
+    "Os04g0612000:mRNA-Seq (aleurone):Watanabe et al. 2014 Genomics."
+  )
+  cands <- lazyGas:::.e4_open_candidates(text)
+  expect_true("aleurone" %in% cands)
+  expect_true("abscisic acid" %in% cands)
+  expect_false(any(grepl("os04|srx|po:", cands)))
+
+  llm <- list(model = "mock", base_url = "http://127.0.0.1:9", timeout = 5)
+  testthat::local_mocked_bindings(
+    llmChat = function(messages, ...) {
+      '{"labels":[
+        {"phrase":"aleurone","axis":"tissue","label":"aleurone"},
+        {"phrase":"abscisic acid","axis":"condition","label":"abscisic acid"}
+      ]}'
+    },
+    .package = "lazyGas"
+  )
+  mapped <- lazyGas:::.e4_labels_from_sample_map(
+    data.frame(sample = "s1", tissue = text, stringsAsFactors = FALSE),
+    vocab,
+    samples = "s1",
+    llm = llm
+  )
+  expect_identical(mapped$tissue, "aleurone")
+  expect_identical(mapped$condition, "abscisic acid")
+  expect_identical(mapped$stage, "not_available")
+
+  # A coarse-vocabulary hit is left as it is, so the LLM is not asked.
+  asked <- FALSE
+  testthat::local_mocked_bindings(
+    llmChat = function(messages, ...) {
+      asked <<- TRUE
+      '{"labels":[{"phrase":"aleurone","axis":"tissue","label":"aleurone"}]}'
+    },
+    .package = "lazyGas"
+  )
+  shoot <- lazyGas:::.e4_labels_from_sample_map(
+    data.frame(
+      sample = "s1",
+      tissue = "shoot system (PO:0009006): aleurone layer",
+      stringsAsFactors = FALSE
+    ),
+    vocab,
+    samples = "s1",
+    llm = llm
+  )
+  expect_identical(shoot$tissue, "shoot")
+  expect_false(asked)
+
+  # A name that is not in the phrase is ignored.
+  testthat::local_mocked_bindings(
+    llmChat = function(messages, ...) {
+      '{"labels":[{"phrase":"aleurone","axis":"tissue","label":"endosperm"}]}'
+    },
+    .package = "lazyGas"
+  )
+  invented <- lazyGas:::.e4_labels_from_sample_map(
+    data.frame(sample = "s1", tissue = "aleurone layer", stringsAsFactors = FALSE),
+    vocab,
+    samples = "s1",
+    llm = llm
+  )
+  expect_identical(invented$tissue, "other")
+})
+
+test_that("E4 open-label cache skips a second LLM call", {
+  vocab <- lazyGas:::.e4_load_vocab()
+  cache <- tempfile(fileext = ".json")
+  n <- 0L
+  llm <- list(model = "mock", base_url = "http://127.0.0.1:9", timeout = 5)
+  testthat::local_mocked_bindings(
+    llmChat = function(messages, ...) {
+      n <<- n + 1L
+      '{"labels":[{"phrase":"aleurone","axis":"tissue","label":"aleurone"}]}'
+    },
+    .package = "lazyGas"
+  )
+  map <- data.frame(
+    sample = "s1", tissue = "aleurone layer", stringsAsFactors = FALSE
+  )
+  once <- function() {
+    lazyGas:::.e4_labels_from_sample_map(
+      map, vocab, samples = "s1", llm = llm, cache_path = cache
+    )
+  }
+  expect_identical(once()$tissue, "aleurone")
+  expect_identical(once()$tissue, "aleurone")
+  expect_identical(n, 1L)
+})
+
+test_that("E peak reuses a sample map classified before the peak loop", {
+  skip_if_not_installed("yaml")
+  withr::local_options(list(lazygas.eqg_nli = FALSE))
+  prepared <- FALSE
+  testthat::local_mocked_bindings(
+    .e4_prepare_sample_map = function(...) {
+      prepared <<- TRUE
+      stop("expression samples were classified again inside a peak", call. = FALSE)
+    },
+    llmChat = function(messages, ...) {
+      user <- paste(vapply(messages, function(m) {
+        x <- m$content
+        if (is.null(x) || !length(x)) "" else as.character(x)[1L]
+      }, character(1L)), collapse = "\n")
+      if (grepl("Phrases \\(JSON array\\)", user)) {
+        stop("open-label classify ran inside a peak", call. = FALSE)
+      }
+      txt <- "Involved in flowering time regulation."
+      as.character(jsonlite::toJSON(list(
+        keywords = txt, snpeff = txt, gwas = txt, summary = txt,
+        interpretation = txt, validity = txt, expression = txt,
+        go = txt, kegg = txt, claims = list()
+      ), auto_unbox = TRUE))
+    },
+    .package = "lazyGas"
+  )
+  wd <- tempfile("lazygas_e_expr_")
+  dir.create(wd)
+  on.exit(unlink(wd, recursive = TRUE), add = TRUE)
+  writeLazyGasExploreConfig(wd, mapping_mode = "gwas", top_n = Inf)
+  gr <- GenomicRanges::GRanges(
+    seqnames = "chr1",
+    ranges = IRanges::IRanges(start = c(1000, 1100), end = c(1000, 2000)),
+    strand = c("+", "+"),
+    type = c("gene", "CDS"),
+    ID = c("G1", "cds1"),
+    Parent = c("", "G1")
+  )
+  cand <- data.frame(
+    Gene_ID = "G1", Name = "geneA", Chr = "chr1", dist2peak = 5,
+    stringsAsFactors = FALSE
+  )
+  cred <- data.frame(
+    Chr = "chr1", Pos = 1500, PIP = 0.5, in_credible_set = TRUE,
+    stringsAsFactors = FALSE
+  )
+  expr <- matrix(
+    c(100, 5),
+    nrow = 1L,
+    dimnames = list("G1", c("s1", "s2"))
+  )
+  labeled <- data.frame(
+    sample = c("s1", "s2"),
+    tissue = c("aleurone", "leaf"),
+    stage = c("not_available", "not_available"),
+    condition = c("not_available", "not_available"),
+    stringsAsFactors = FALSE
+  )
+  raw_map <- data.frame(
+    sample = c("s1", "s2"),
+    tissue = c("aleurone layer", "flag leaf blade"),
+    stringsAsFactors = FALSE
+  )
+  e_run <- lazyGas:::.report_e_run_peak(
+    work_dir = wd,
+    mapping_mode = "gwas",
+    simple_candidates = cand,
+    credible_set = cred,
+    gff = gr,
+    expr_mat = expr,
+    expression_sample_map = raw_map,
+    sample_map = labeled,
+    llm = list(model = "mock", base_url = "http://127.0.0.1:9"),
+    resolution = "low",
+    top_n = Inf,
+    cfg = list(id_map_download = FALSE)
+  )
+  expect_false(prepared)
+  p4 <- e_run$gene_results[["G1"]]$payloads$e4
+  expect_true("aleurone" %in% p4$tissues_by_level)
+  expect_identical(p4$tissues_by_level[1L], "aleurone")
+})
+
 test_that("E4 names high-expression tissues when specific", {
   mat <- matrix(
     c(100, 90, 5, 4, 3, 2),
@@ -415,18 +662,10 @@ test_that("E4 relative height can restrict to same biotype", {
   expect_match(p$relative_level$basis, "protein_coding")
 })
 
-test_that("E3/E8/E9 prompts carry QTL ABF and peak-relative cues", {
+test_that("E3 and E9 prompts carry QTL ABF cues", {
   p3 <- list(mode = "qtl", peak = list(n_cs_variants = 3L), Gene_ID = "G1",
              dist2peak_bp = 10, negLog10P = 5, nearest_cs_PIP = 0.2)
   expect_match(lazyGas:::.e3_prompts(p3)$system, "ABF")
-  expect_match(
-    lazyGas:::.e8_prompts(list(Gene_ID = "G1", prose = list(), coded = list()))$system,
-    "peak-relative"
-  )
-  expect_match(
-    lazyGas:::.e_template_text("summary", "G1", list(coded = list(dist2peak_bp = 1))),
-    "peak-relative"
-  )
   p9 <- list(
     peak = list(n_cs_variants = 2L, resolution = "low",
                 resolution_label = "not resolved"),
@@ -508,7 +747,6 @@ test_that("E gene loop with mocked LLM and HTML order", {
   expect_equal(nrow(e_run$genes), 1L)
   gr1 <- e_run$gene_results[["G1"]]
   expect_true(nzchar(gr1$results$keywords$text))
-  expect_true(nzchar(gr1$results$summary$text))
   expect_true(nzchar(gr1$results$interpretation$text))
   expect_true(nzchar(gr1$results$validity$text))
   expect_true(!isTRUE(gr1$results$go$skipped))
@@ -517,12 +755,8 @@ test_that("E gene loop with mocked LLM and HTML order", {
   expect_match(html, "GWAS / position")
   expect_match(html, "Variant effect \\(SnpEff\\)")
   expect_match(html, "Keywords / annotation")
-  expect_match(html, "Brief summary")
+  expect_false(grepl("Brief summary", html, fixed = TRUE))
   expect_match(html, "Integrated interpretation")
   expect_match(html, "Brief validity")
-  # GO before summary before interpretation
-  expect_true(regexpr("GO", html) < regexpr("Brief summary", html))
-  expect_true(
-    regexpr("Brief summary", html) < regexpr("Integrated interpretation", html)
-  )
+  expect_true(regexpr("GO", html) < regexpr("Integrated interpretation", html))
 })

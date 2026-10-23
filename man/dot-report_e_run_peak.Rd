@@ -14,15 +14,20 @@
   snpeff = NULL,
   interpro = NULL,
   expr_mat = NULL,
+  expression_sample_map = NULL,
+  sample_map = NULL,
   trait_text = NULL,
+  query = NULL,
   keyword_hits_by_gene = NULL,
   peak_id = NULL,
   llm = NULL,
   resolution = NULL,
   top_n = Inf,
+  keep_ids = NULL,
   cfg = list(),
   gff_windows = NULL,
-  protein_map = NULL
+  protein_map = NULL,
+  pheno = NULL
 )
 }
 \description{

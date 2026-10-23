@@ -1,43 +1,68 @@
 ################################################################################
-# Peak debate v1 (idea 7): recommend -> critique -> judge; code-grounded.
+# Peak debate v1 (idea 7): recommend -> critique -> judge.
+# Input is each candidate's Integrated interpretation, not scores or claims.
 
-#' One ranked gene as a debate fact record
+#' Interpretation text for one Gene_ID
 #' @keywords internal
-.debate_candidate_record <- function(row) {
-  num1 <- function(key) {
-    if (!key %in% names(row)) {
-      return(NA_real_)
-    }
-    v <- suppressWarnings(as.numeric(row[[key]][1L]))
-    if (length(v) != 1L || !is.finite(v)) NA_real_ else v
+.debate_interpretation_text <- function(gene_id, interpretations) {
+  gene_id <- as.character(gene_id)[1L]
+  if (is.null(interpretations) || !nzchar(gene_id)) {
+    return("")
   }
+  hit <- NULL
+  if (is.data.frame(interpretations) &&
+      all(c("Gene_ID", "interpretation") %in% names(interpretations))) {
+    rows <- interpretations[
+      as.character(interpretations$Gene_ID) == gene_id, ,
+      drop = FALSE
+    ]
+    if (nrow(rows)) {
+      hit <- rows$interpretation[[1L]]
+    }
+  } else if (is.list(interpretations) || is.character(interpretations)) {
+    if (!is.null(names(interpretations)) && gene_id %in% names(interpretations)) {
+      hit <- interpretations[[gene_id]]
+    }
+  }
+  if (is.null(hit) || !length(hit)) {
+    return("")
+  }
+  as.character(hit)[1L]
+}
+
+#' One candidate as a debate record (Gene_ID and interpretation only)
+#' @keywords internal
+.debate_candidate_record <- function(row, interpretations) {
+  gid <- as.character(row$Gene_ID[1L])
   list(
-    Gene_ID = as.character(row$Gene_ID[1L]),
-    rank_within_peak = num1("rank_within_peak"),
-    composite_score = num1("composite_score"),
-    score_snpeff = num1("score_snpeff"),
-    score_gwas_dist = num1("score_gwas_dist"),
-    score_gwas_peak = num1("score_gwas_peak"),
-    score_annotation = num1("score_annotation"),
-    score_expression = num1("score_expression"),
-    score_finemap = num1("score_finemap")
+    Gene_ID = gid,
+    interpretation = .debate_interpretation_text(gid, interpretations)
   )
 }
 
 #' Build a peak debate packet for the supplied candidate rows
 #'
 #' \code{llm_report()} passes the Candidate list (composite \code{top_n}).
-#' Every supplied row is a comparison candidate. \code{A} and \code{B} repeat
-#' ranks 1 and 2 so earlier callers still find those two.
+#' Every supplied row is a comparison candidate. The model sees each gene's
+#' Integrated interpretation and no scores, claims, or separate Plausibility
+#' field. \code{A} and \code{B} repeat the first two rows for earlier callers
+#' and are not sent in the prompt.
 #'
-#' @param rank_peak Ranked candidates for one peak.
-#' @param reinterpret_peak Optional peak list from PeakReinterpretation.
-#' @param claim_table Optional claim triangulation for the peak genes.
+#' @param rank_peak Ranked candidates for one peak. Row order follows
+#'   \code{rank_within_peak} when that column exists. Rank and score columns
+#'   are not copied into the prompt.
+#' @param reinterpret_peak Ignored. Hypothesis-card fields are not debate inputs.
+#' @param claim_table Ignored. Claim rows are not debate inputs.
+#' @param interpretations Named character vector or list of Integrated
+#'   interpretation text, keyed by \code{Gene_ID}. A data frame with
+#'   \code{Gene_ID} and \code{interpretation} is also accepted. Genes with no
+#'   entry are sent with an empty interpretation.
 #' @return List with candidates, code_facts, and prompt payloads.
 #' @export
 buildPeakDebateV1 <- function(rank_peak,
                               reinterpret_peak = NULL,
-                              claim_table = NULL) {
+                              claim_table = NULL,
+                              interpretations = NULL) {
   if (is.null(rank_peak) || !nrow(rank_peak)) {
     return(list(ok = FALSE, error = "empty_peak"))
   }
@@ -52,17 +77,17 @@ buildPeakDebateV1 <- function(rank_peak,
     return(list(ok = FALSE, error = "empty_peak"))
   }
   rp <- rp[!duplicated(as.character(rp$Gene_ID)), , drop = FALSE]
+  # Accepted so earlier callers still pass. Not copied into the prompt.
+  force(reinterpret_peak)
+  force(claim_table)
   candidates <- lapply(seq_len(nrow(rp)), function(i) {
-    .debate_candidate_record(rp[i, , drop = FALSE])
+    .debate_candidate_record(rp[i, , drop = FALSE], interpretations)
   })
 
   code_facts <- list(
     candidates = candidates,
     A = candidates[[1L]],
-    B = if (length(candidates) >= 2L) candidates[[2L]] else NULL,
-    champions = reinterpret_peak$champions %||% NULL,
-    conflicts = reinterpret_peak$conflicts %||% NULL,
-    claims = claim_table %||% NULL
+    B = if (length(candidates) >= 2L) candidates[[2L]] else NULL
   )
 
   list(
@@ -78,34 +103,51 @@ buildPeakDebateV1 <- function(rank_peak,
 .debate_prompt <- function(role, code_facts) {
   sys <- paste(
     "You participate in a short peak-level candidate debate.",
-    "Use ONLY Gene_IDs and numbers present in code_facts JSON.",
-    "Do not invent genes, distances, scores, or pathways.",
-    "Do not override code Plausibility categories if present.",
+    "Each candidate has only a Gene_ID and that gene's Integrated",
+    "interpretation. Use only those interpretations.",
+    "Do not invent genes, evidence, tissues, pathways, traits, or numbers",
+    "that are absent from them.",
+    "Do not prefer a gene because its interpretation is written more",
+    "assertively. Weigh the evidence each interpretation cites, and where",
+    "that evidence agrees or is thin.",
+    "A Plausibility line inside an interpretation is part of that paragraph.",
+    "It is not a separate score.",
+    "Name only Gene_IDs from the candidate list.",
+    "The genes you name are priority candidates for this peak.",
+    "They are not a determination of the causal gene.",
     "Return JSON: {\"text\": \"...\"}."
   )
   task <- switch(
     role,
     recommend = paste(
-      "candidates is the candidate list for this peak.",
-      "Argue why the rank-1 gene is a reasonable prioritization candidate",
-      "relative to the other genes on that list. Do not drop genes below rank 2."
+      "Compare the Integrated interpretations.",
+      "Choose the most plausible gene or genes (one or more) and give the",
+      "reasons. Base the choice on the evidence those interpretations cite,",
+      "not on how firmly they are phrased."
     ),
     critique = paste(
-      "Argue limitations of the rank-1 gene and why other genes",
-      "on the candidate list matter. Do not discuss only rank 2."
+      "Respond to Recommend. Where Recommend's reasons contain a",
+      "contradiction or a weak point, state that counterargument.",
+      "If no material counterargument holds, say so and do not invent one.",
+      "If another gene on the list could also be a candidate, give the",
+      "reason from that gene's interpretation."
     ),
     judge = paste(
-      "Compare the genes on the candidate list.",
-      "Write a short comparison in prose and a one-sentence conclusion.",
-      "Do not declare a unique biological winner."
+      "Read Recommend and Critique.",
+      "Decide which opinion is better supported, or that they are too close",
+      "to call. Then name the higher-priority gene or genes (one or more).",
+      "These are priority candidates, not a determination of the causal gene.",
+      "Weigh the evidence cited in the interpretations, not how firmly",
+      "either side is phrased."
     ),
     "Comment briefly."
   )
+  shown <- list(candidates = code_facts$candidates)
   list(
     system = sys,
     user = paste0(
-      "Role: ", role, "\nTask: ", task, "\ncode_facts:\n",
-      jsonlite::toJSON(code_facts, auto_unbox = TRUE, null = "null")
+      "Role: ", role, "\nTask: ", task, "\ninterpretations:\n",
+      jsonlite::toJSON(shown, auto_unbox = TRUE, null = "null")
     )
   )
 }
@@ -219,7 +261,13 @@ runPeakDebateV1 <- function(packet, llm) {
   packet
 }
 
-#' Detect invented Gene_IDs / numbers in judge text (M10)
+#' Detect Gene_IDs or numbers in judge text absent from the interpretations
+#'
+#' Gene_IDs must be on the candidate list. Numbers must appear in a supplied
+#' Integrated interpretation (M10).
+#' @param text Judge prose.
+#' @param code_facts Debate packet \code{code_facts}.
+#' @return List with \code{bad_genes}, \code{bad_numbers}, \code{n_violations}.
 #' @export
 debateJudgeGroundingViolations <- function(text, code_facts) {
   text <- as.character(text %||% "")[1L]
@@ -248,9 +296,15 @@ debateJudgeGroundingViolations <- function(text, code_facts) {
   found_genes <- found_genes[grepl("^(Os|LOC_Os)", found_genes)]
   bad_genes <- setdiff(found_genes, allowed_genes)
 
-  allowed_nums <- unique(stats::na.omit(suppressWarnings(as.numeric(unlist(
-    list(code_facts$candidates, code_facts$A, code_facts$B)
-  )))))
+  interp_nums <- unlist(lapply(code_facts$candidates, function(rec) {
+    .e_extract_numbers(rec$interpretation %||% "")
+  }), use.names = FALSE)
+  allowed_nums <- unique(stats::na.omit(c(
+    suppressWarnings(as.numeric(unlist(
+      list(code_facts$candidates, code_facts$A, code_facts$B)
+    ))),
+    interp_nums
+  )))
   found_nums <- unique(.e_extract_numbers(text))
   bad_nums <- setdiff(found_nums, as.character(allowed_nums))
   # allow integers that appear as ranks already covered; filter empty

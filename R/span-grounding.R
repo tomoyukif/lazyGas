@@ -8,9 +8,9 @@
 # - When the LLM structures claims, each claim must quote a verbatim substring
 #   (after case / punctuation / whitespace normalization) of one candidate span.
 #   Claims whose quote is missing from the original text are discarded.
-# - Zero-hit behavior: no candidate span -> status "no_span"; claims present but
-#   none grounded -> status "ungrounded". The gene evidence is then marked
-#   "ungrounded / no span" (text + HTML note); no keyword prose is invented.
+# - Zero-hit behavior: no candidate span -> status "no_span" and an ungrounded
+#   note. When spans exist but no claim is kept, the paragraph quotes those
+#   spans (status "annotation_summary") so the annotation description remains.
 
 #' Split free text into candidate spans (sentence-ish)
 #'

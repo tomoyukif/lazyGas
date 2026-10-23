@@ -2,11 +2,11 @@
 % Please edit documentation in R/llm-report-e.R
 \name{.e_coded_qualitative}
 \alias{.e_coded_qualitative}
-\title{Qualitative coded metrics for E8/E9 LLM payloads}
+\title{Qualitative coded metrics for E9/E10 LLM payloads}
 \usage{
 .e_coded_qualitative(coded)
 }
 \description{
-Qualitative coded metrics for E8/E9 LLM payloads
+Qualitative coded metrics for E9/E10 LLM payloads
 }
 \keyword{internal}

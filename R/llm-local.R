@@ -334,7 +334,9 @@ explainPhenotypeCandidates <- function(rank_result,
 #'   \code{NULL}, candidates for the requested peaks are ranked with
 #'   peak-local scores via [rankPhenotypeCandidates()]; default \code{NULL}
 #'   uses the top five peaks by lead \code{negLog10P}.
-#' @param download_tenor Download missing TENOR expression CSVs.
+#' @param download_tenor Ignored. Pass \code{expr_mat} and
+#'   \code{expression_sample_map}. Retained so existing calls still parse.
+#'   Use [downloadTenorExpression()] to fetch TENOR.
 #' @param candidate Optional candidate \code{data.frame} override (must include
 #'   \code{Gene_ID} / peak columns as produced by \code{listCandidate}). When
 #'   \code{NULL}, candidates are loaded from the companion store.
@@ -352,6 +354,20 @@ explainPhenotypeCandidates <- function(rank_result,
 #'   recorded in run metadata—no hard stop (user decides). Set
 #'   \code{matrix_scale = "row_zscore"} in explore \code{config.yaml} only when
 #'   the matrix is known Z; then Yanai τ and relative height are suppressed.
+#' @param expression_sample_map Optional sample map for the expression channel
+#'   and for E4 tissue labels. \code{sample} must match matrix column names.
+#'   Free text in \code{tissue}, \code{stage}, \code{condition}, or \code{organ}
+#'   (for example a TENOR \code{data_description} stored in \code{tissue}) is
+#'   matched to the coarse vocabulary at word boundaries. Column names are
+#'   not used as tissue names when this map is supplied.
+#'   \code{llm_report()} assigns tissue, stage, and condition once, before
+#'   ranking and peak sections, and reuses that table for every peak. Samples
+#'   the coarse list marks as tissue \code{other} are classified in that same
+#'   step: a phrase the LLM accepts as a plant structure, stage, or condition
+#'   is kept as its own label (\code{aleurone} stays \code{aleurone}). A
+#'   coarse-vocabulary hit on that axis is left unchanged. The expression
+#'   ranking score does not use these labels. It matches query tissue and
+#'   stage words as substrings of this raw sample-map text.
 #' @param interpro Optional InterProScan interval table for E2 domain overlap.
 #' @param reinterpret If \code{TRUE} (default), build Phase-2 F hypothesis
 #'   cards and select evidence genes via \code{gene_select}.
@@ -365,7 +381,8 @@ explainPhenotypeCandidates <- function(rank_result,
 #'
 #' @return A list with \code{html}, \code{markdown} (same HTML string for
 #'   compatibility), \code{path}, \code{meta_path}, \code{rank_csv},
-#'   \code{rank_rds}, \code{verification} (always \code{NULL} until B5),
+#'   \code{rank_rds}, \code{verification} (always \code{NULL}; the quality
+#'   gate is not attached),
 #'   \code{rank_result}, \code{reinterpret}, and \code{query}.
 #' @export
 #'
@@ -391,6 +408,7 @@ llm_report <- function(object,
                        ann = NULL,
                        snpeff = NULL,
                        expr_mat = NULL,
+                       expression_sample_map = NULL,
                        interpro = NULL,
                        reinterpret = TRUE,
                        reinterpret_rules = reinterpretDefaultRules(),
@@ -436,6 +454,13 @@ llm_report <- function(object,
 
   pheno_name <- .determine_phenotype_name(object = object, pheno = pheno)
   llm <- .require_local_llm(model = model, base_url = base_url, timeout = timeout)
+  e_sample_map <- .e4_prepare_sample_map(
+    expr_mat = expr_mat,
+    expression_sample_map = expression_sample_map,
+    llm = llm,
+    log_path = file.path(work_dir, "llm_calls.jsonl"),
+    cache_path = file.path(work_dir, "expression_open_labels.json")
+  )
   sw <- .report_sources_with_finemap(sources = sources, weights = weights)
   sources <- sw$sources
   weights <- sw$weights
@@ -504,7 +529,8 @@ llm_report <- function(object,
       weights = weights,
       save = FALSE,
       download_tenor = download_tenor,
-      gff = gff
+      gff = gff,
+      expression_sample_map = expression_sample_map
     )
     rank_args <- c(rank_args, extra_rank)
     peak_keep <- as.character(peaks_plan$peak_ID)
@@ -775,11 +801,15 @@ llm_report <- function(object,
         score_cols <- intersect(
           c(
             "score_snpeff", "score_gwas_dist", "score_gwas_peak", "score_gwas",
-            "score_annotation", "score_expression", "score_finemap",
-            "composite_score", "rank_within_peak", "dist2peak"
+            "score_annotation", "score_expression", "score_literature",
+            "score_finemap", "composite_score", "rank_within_peak", "dist2peak",
+            "evidence_json"
           ),
           names(rank_peak)
         )
+        if ("evidence_json" %in% score_cols && "evidence_json" %in% names(simple)) {
+          simple$evidence_json <- NULL
+        }
         if (length(score_cols)) {
           rk <- rank_peak[, c("Gene_ID", score_cols), drop = FALSE]
           rk <- rk[!duplicated(as.character(rk$Gene_ID)), , drop = FALSE]
@@ -810,6 +840,8 @@ llm_report <- function(object,
         snpeff = snpeff_peak,
         interpro = interpro,
         expr_mat = expr_mat,
+        expression_sample_map = expression_sample_map,
+        sample_map = e_sample_map,
         trait_text = query$trait_text %||% query$text %||% pheno_name,
         query = query,
         keyword_hits_by_gene = kw_hits,

@@ -19,10 +19,13 @@
   expr_mat = NULL,
   sample_map = NULL,
   trait_text = NULL,
+  query = NULL,
   keyword_details = NULL,
   peak_id = NULL,
   llm = NULL,
-  cfg = list()
+  cfg = list(),
+  log_path = NULL,
+  pheno = NULL
 )
 }
 \description{

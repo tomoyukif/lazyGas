@@ -4,7 +4,7 @@
 \alias{.report_link_gene_id_html}
 \title{Gene_ID cell: link to Evidence heading when that gene has Evidence}
 \usage{
-.report_link_gene_id_html(gene_id, evidence_gene_ids = NULL)
+.report_link_gene_id_html(gene_id, evidence_gene_ids = NULL, peak_id = NULL)
 }
 \description{
 Gene_ID cell: link to Evidence heading when that gene has Evidence

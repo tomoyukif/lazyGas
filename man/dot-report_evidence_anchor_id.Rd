@@ -2,18 +2,11 @@
 % Please edit documentation in R/llm-report-b2.R
 \name{.report_evidence_anchor_id}
 \alias{.report_evidence_anchor_id}
-\title{Candidate score table (scrollable)}
+\title{HTML id for an Evidence gene heading}
 \usage{
-.report_evidence_anchor_id(gene_id)
+.report_evidence_anchor_id(gene_id, peak_id = NULL)
 }
 \description{
-Candidate score table (scrollable)
+HTML id for an Evidence gene heading
 }
-\keyword{Evidence}
-\keyword{HTML}
-\keyword{an}
-\keyword{for}
-\keyword{gene}
-\keyword{heading}
-\keyword{id}
 \keyword{internal}

@@ -56,8 +56,9 @@ present, ranking runs separately for each peak.}
 
 \item{expression_meta}{Deprecated alias for \code{expression_sample_map}.}
 
-\item{literature_graph, ortholog_graph}{Edge tables (\code{from}, \code{to})
-required when the matching source is active (see \code{\link[=collectGeneEvidence]{collectGeneEvidence()}}).}
+\item{literature_graph, ortholog_graph}{Edge tables (\code{from}, \code{to},
+optional \code{label}). Paths follow \code{from} to \code{to}. Required
+when the matching source is active (see \code{\link[=collectGeneEvidence]{collectGeneEvidence()}}).}
 
 \item{ortholog_table, ortholog_cols}{Deprecated; use \code{ortholog_graph}.}
 

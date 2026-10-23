@@ -4,7 +4,12 @@
 \alias{.report_evidence_html_e}
 \title{HTML for E evidence (B2 section order)}
 \usage{
-.report_evidence_html_e(e_run, language = "en")
+.report_evidence_html_e(
+  e_run,
+  language = "en",
+  peak_id = NULL,
+  rank_sub = NULL
+)
 }
 \description{
 HTML for E evidence (B2 section order)

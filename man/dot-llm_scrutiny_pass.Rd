@@ -10,7 +10,9 @@
   prior_output,
   problems = character(),
   extra_user = NULL,
-  timeout = NULL
+  timeout = NULL,
+  log_path = NULL,
+  log_fields = list()
 )
 }
 \arguments{

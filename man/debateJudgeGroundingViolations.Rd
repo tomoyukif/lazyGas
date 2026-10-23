@@ -2,10 +2,19 @@
 % Please edit documentation in R/debate-v1.R
 \name{debateJudgeGroundingViolations}
 \alias{debateJudgeGroundingViolations}
-\title{Detect invented Gene_IDs / numbers in judge text (M10)}
+\title{Detect Gene_IDs or numbers in judge text absent from the interpretations}
 \usage{
 debateJudgeGroundingViolations(text, code_facts)
 }
+\arguments{
+\item{text}{Judge prose.}
+
+\item{code_facts}{Debate packet \code{code_facts}.}
+}
+\value{
+List with \code{bad_genes}, \code{bad_numbers}, \code{n_violations}.
+}
 \description{
-Detect invented Gene_IDs / numbers in judge text (M10)
+Gene_IDs must be on the candidate list. Numbers must appear in a supplied
+Integrated interpretation (M10).
 }

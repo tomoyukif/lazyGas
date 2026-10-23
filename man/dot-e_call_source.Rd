@@ -2,7 +2,7 @@
 % Please edit documentation in R/llm-report-e.R
 \name{.e_call_source}
 \alias{.e_call_source}
-\title{One gene × one source Gemma call (JSON + B5; one scrutiny on bad schema)}
+\title{One gene × one source Gemma call (JSON; one scrutiny on bad schema)}
 \usage{
 .e_call_source(
   source,
@@ -11,10 +11,16 @@
   system_prompt,
   user_prompt,
   return_key,
-  llm
+  llm,
+  log_path = NULL,
+  peak_id = NULL,
+  pheno = NULL
 )
 }
 \description{
-One gene × one source Gemma call (JSON + B5; one scrutiny on bad schema)
+The sentence-level quality gate is not called here. \code{\link[=.e_quality_gate_check]{.e_quality_gate_check()}}
+remains defined for a later reconnection after the NLI threshold is retuned.
+When \code{log_path} is set, each model call is appended as one JSON line
+(step, prompts, response) before the function returns.
 }
 \keyword{internal}

@@ -5,7 +5,7 @@ the release or documentation update for that version.
 
 ---
 
-## Changes in version 0.11.0 (unreleased) — LLM required on agentic
+## Changes in version 0.11.0 (2026-10-23) — LLM required on agentic
 
 ### LLM entry contract
 + Removed `use_llm` / `query_use_llm` / ignored `use_llm_relevance` from
@@ -16,8 +16,41 @@ the release or documentation update for that version.
   reachable Ollama endpoint and `stop()` when unreachable (no whole-report
   template / deferred-debate path).
 + Peak debate runs recommend → critique → judge via `llmChat`.
+  The input is each candidate's Integrated interpretation. Scores, claim
+  rows, and the code Plausibility label are not separate inputs.
+  Recommend names one or more genes and the reasons. Critique answers those
+  reasons, or says when no counterargument holds, and may add another gene
+  from its interpretation. Judge decides which side is better supported, or
+  that they are too close to call, and names one or more priority genes.
+  That list is a priority, not a determination of the causal gene.
 + GO ancestor expansion auto-downloads `go-basic.obo` into the ID cache when
   missing.
++ Expression sample labels are assigned once at the start of `llm_report()`,
+  from sample-map free text matched to the coarse vocabulary at word
+  boundaries. The earliest term on an axis wins. Tissue `other` may keep an
+  LLM-accepted plant structure, stage, or condition as its own label.
++ Keywords / annotation still summarizes the free-text description when no
+  phenotype keyword matches. If claims do not quote a span, the paragraph
+  quotes the annotation text. An Ungrounded note remains only when there is
+  no span. The keyword score stays unmatched.
++ Brief summary is no longer generated. Channel prose is passed directly to
+  Integrated interpretation.
++ Evidence heading ids are `#evidence-gene-p<peak_ID>-<Gene_ID>`.
++ Hypothesis-card champions remain in Evidence when no credible-set variant
+  is assigned to the gene. The default pool is still `gene_select = "union_all"`.
++ A supplied literature or ortholog path is quoted in Evidence. One edge is
+  direct; a longer path is indirect.
++ GO and KEGG narratives keep term names that match the phenotype query.
+  Domain prose keeps domains that overlap a variant.
++ The sentence-level quality gate is not called from `llm_report()`. A short
+  English template remains only when that source's model call fails or the
+  JSON cannot be read. The gene-by-claim grid is not rendered.
++ `llm_report(download_tenor=)` does not fetch expression. Pass `expr_mat`
+  and `expression_sample_map`. The expression score matches query tissue words
+  against the raw sample-map text, not the coarse labels.
++ `downloadTenorExpression()` records `lookup_failed` when the RAP-DB feature
+  response is not JSON, and `no_transcript` when that JSON has no transcript.
++ `plotPeaks()` draws a white line in the gap between chromosomes.
 
 ---
 

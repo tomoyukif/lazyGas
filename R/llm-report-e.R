@@ -2,7 +2,7 @@
 
 .E_SOURCE_ORDER <- c(
   "keywords", "snpeff", "gwas", "expression",
-  "go", "kegg", "domains", "summary", "interpretation", "validity"
+  "go", "kegg", "domains", "interpretation", "validity"
 )
 
 #' @keywords internal
@@ -24,12 +24,19 @@
     source,
     keywords = {
       m <- payload$matched %||% character()
+      spans <- vapply(
+        payload$span_candidates %||% list(),
+        function(x) as.character(x$text)[1L],
+        character(1L)
+      )
+      desc <- .e1_annotation_summary(spans, m)
       if (!length(m)) {
-        paste0("Keywords did not match free-description text for ", gid, ".")
+        desc
       } else {
         paste0(
           "Matched keywords for ", gid, ": ",
-          paste(m, collapse = ", "), "."
+          paste(m, collapse = ", "), ". ",
+          desc
         )
       }
     },
@@ -90,43 +97,11 @@
         )
       }
     },
-    summary = {
-      coded <- payload$coded
-      if (is.null(coded)) {
-        paste0(
-          "Brief summary unavailable for ", gid,
-          " (template). Review coded metrics. Scores are peak-relative."
-        )
-      } else {
-        cq <- .e_coded_qualitative(coded)
-        paste0(
-          gid, ": proximity ", cq$proximity,
-          "; association ", cq$association_signal,
-          "; max PIP ", cq$max_PIP,
-          "; worst impact ", cq$worst_impact %||% "NA",
-          "; expression specificity ",
-          cq$expression_specificity %||% "NA",
-          {
-            ht <- cq$expression_high_tissues
-            if (length(ht)) {
-              paste0(" (highest in ", paste(ht, collapse = ", "), ")")
-            } else {
-              ""
-            }
-          },
-          ". Composite cues are peak-relative, not absolute across peaks."
-        )
-      }
-    },
-    interpretation = {
-      summ <- as.character(payload$summary %||% "")[1L]
-      paste0(
-        "Integrated interpretation unavailable for ", gid,
-        " (template). Plausibility: insufficient_evidence. ",
-        if (nzchar(summ)) paste0("Brief summary: ", summ) else
-          "Review source prose and coded labels."
-      )
-    },
+    interpretation = paste0(
+      "Integrated interpretation unavailable for ", gid,
+      " (template). Plausibility: insufficient_evidence. ",
+      "Review source prose and coded labels."
+    ),
     validity = {
       res <- payload$peak$resolution_label %||%
         payload$peak$resolution %||% "unknown"
@@ -573,15 +548,61 @@
   payload
 }
 
+#' Short annotation paragraph taken from the free-text spans themselves
+#'
+#' Used when phenotype keywords miss, and when keyword claims are not kept.
+#' The wording is the annotation text, so a class such as retrotransposon
+#' stays visible.
+#' @keywords internal
+.e1_annotation_summary <- function(spans, matched = character()) {
+  spans <- unique(trimws(as.character(spans %||% character())))
+  spans <- spans[!is.na(spans) & nzchar(spans)]
+  matched <- as.character(matched %||% character())
+  matched <- matched[!is.na(matched) & nzchar(matched)]
+  if (!length(spans)) {
+    if (!length(matched)) {
+      return("No phenotype keyword matched, and no annotation description is available.")
+    }
+    return("Annotation description is not available.")
+  }
+  n_pipe <- vapply(spans, function(s) {
+    length(strsplit(s, "|", fixed = TRUE)[[1L]])
+  }, integer(1L))
+  descriptive <- spans[n_pipe <= 3L]
+  use <- if (length(descriptive)) descriptive else spans
+  acc <- character()
+  nch <- 0L
+  for (s in use) {
+    if (length(acc) && nch + nchar(s) > 600L) {
+      break
+    }
+    acc <- c(acc, s)
+    nch <- nch + nchar(s)
+  }
+  body <- paste(acc, collapse = " ")
+  if (!length(matched)) {
+    paste0("No phenotype keyword matched. Annotation: ", body)
+  } else {
+    paste0("Annotation: ", body)
+  }
+}
+
 #' @keywords internal
 .e1_prompts <- function(payload) {
   sys <- paste(
-    "You write concise English keyword/annotation evidence for one gene.",
+    "You write concise English annotation evidence for one gene.",
+    "Summarize what span_candidates say this gene is, even when no phenotype",
+    "keyword matched. A description that does not match the phenotype is",
+    "still required: it is evidence about the gene, and a class such as a",
+    "transposon can argue against this gene as the causal gene.",
     "linked/matched = direct hits; matched_related = indirect lexical links only.",
-    "Use span_candidates (matched_span_ids first) only; do not invent biology.",
+    "If those lists are non-empty, say which phrases the spans support.",
+    "Use span_candidates only; do not invent biology.",
     "Also return claims: each claim MUST quote a verbatim substring of one",
     "span_candidates text and give that span_id.",
-    "If no span supports a keyword claim, return \"claims\": [].",
+    "When span_candidates is non-empty, claims must cover that description.",
+    "Do not return an empty claims array in that case.",
+    "When span_candidates is empty, return \"claims\": [].",
     .e_no_digits_prose_rule(),
     "Return JSON only: {\"keywords\": \"...\", \"claims\": [{\"span_id\": \"S1\",",
     "\"quote\": \"...\", \"claim\": \"...\"}]}."
@@ -589,7 +610,8 @@
   user <- paste0(
     "Payload JSON:\n",
     jsonlite::toJSON(payload, auto_unbox = TRUE, null = "null"),
-    "\nWrite keywords prose; echo label digits only — no invented quantities."
+    "\nSummarize the annotation text even if no phenotype keyword matched.",
+    " Echo label digits only — no invented quantities."
   )
   list(system = sys, user = user, return_key = "keywords")
 }
@@ -598,7 +620,8 @@
 #'
 #' When the LLM returned structured claims, discard claims whose quote is not
 #' in a candidate span. If any were discarded, the keyword prose is rebuilt in
-#' code from the kept claims; zero kept claims (or no span) is marked ungrounded.
+#' code from the kept claims. When spans exist but none are kept, the paragraph
+#' quotes the annotation text. No span at all is marked ungrounded.
 #' Records \code{grounding}, \code{claims}, \code{claims_discarded} on the result.
 #' @keywords internal
 .e1_apply_span_grounding <- function(res, payload) {
@@ -644,8 +667,11 @@
   } else if (identical(g$status, "partial")) {
     res$text <- .span_claims_text(g$kept)
     res <- mark(res, g$status, g, "kept_claims")
+  } else if (n_spans > 0L) {
+    # Keyword claims were empty or ungrounded. Keep the annotation text.
+    res$text <- .e1_annotation_summary(spans, payload$matched)
+    res <- mark(res, "annotation_summary", g, "span_text")
   } else {
-    # no_span / no_claims / ungrounded -> explicit ungrounded evidence
     res$text <- .span_ungrounded_text(gid, g$status)
     res <- mark(res, if (identical(g$status, "no_claims")) "ungrounded" else g$status,
                 g, "ungrounded_template")
@@ -1149,7 +1175,7 @@
   )
 }
 
-#' Qualitative coded metrics for E8/E9 LLM payloads
+#' Qualitative coded metrics for E9/E10 LLM payloads
 #' @keywords internal
 .e_coded_qualitative <- function(coded) {
   imp <- as.character(coded$max_PIP_SnpEff %||% NA_character_)[1L]
@@ -1199,8 +1225,82 @@
   yaml::read_yaml(path)
 }
 
+#' Earliest whole-word vocabulary hit in free text
+#'
+#' \code{seed} does not match \code{seedling}, and \code{stem} does not match
+#' \code{system}. A trailing plural \code{s} is accepted. When several terms
+#' match, the one that starts earliest wins; a longer term wins a tie.
 #' @keywords internal
-.e4_map_sample_labels <- function(labels, vocab) {
+.e4_match_vocab_term <- function(text, terms) {
+  text <- as.character(text)[1L]
+  if (length(text) != 1L || is.na(text) || !nzchar(text)) {
+    return(NA_character_)
+  }
+  terms <- unique(as.character(terms))
+  terms <- terms[!is.na(terms) & nzchar(terms)]
+  if (!length(terms)) {
+    return(NA_character_)
+  }
+  best <- NA_character_
+  best_pos <- Inf
+  best_n <- -1L
+  consider <- function(term, pat) {
+    m <- regexpr(pat, text, perl = TRUE, ignore.case = TRUE)
+    if (m[[1L]] < 1L) {
+      return()
+    }
+    pos <- as.integer(m[[1L]])
+    n <- nchar(term)
+    if (pos < best_pos || (pos == best_pos && n > best_n)) {
+      best <<- term
+      best_pos <<- pos
+      best_n <<- n
+    }
+  }
+  for (term in terms) {
+    consider(
+      term,
+      paste0("(?<![A-Za-z0-9])", term, "s?(?![A-Za-z0-9])")
+    )
+  }
+  if ("leaf" %in% terms) {
+    consider("leaf", "(?<![A-Za-z0-9])leaves(?![A-Za-z0-9])")
+  }
+  best
+}
+
+#' Map one free-text label onto coarse tissue / stage / condition
+#' @keywords internal
+.e4_axes_from_text <- function(text, vocab) {
+  out <- list(
+    tissue = "not_available",
+    stage = "not_available",
+    condition = "not_available"
+  )
+  text <- as.character(text)[1L]
+  if (length(text) != 1L || is.na(text) || !nzchar(trimws(text))) {
+    return(out)
+  }
+  if (tolower(trimws(text)) %in% tolower(vocab$not_available %||% character())) {
+    return(out)
+  }
+  for (ax in c("tissue", "stage", "condition")) {
+    hit <- .e4_match_vocab_term(text, vocab[[ax]])
+    if (!is.na(hit)) {
+      out[[ax]] <- hit
+    } else if (identical(ax, "tissue")) {
+      out[[ax]] <- "other"
+    }
+  }
+  out
+}
+
+#' @keywords internal
+.e4_map_sample_labels <- function(labels,
+                                 vocab,
+                                 llm = NULL,
+                                 log_path = NULL,
+                                 cache_path = NULL) {
   labels <- as.character(labels)
   out <- data.frame(
     sample = labels,
@@ -1210,23 +1310,480 @@
     stringsAsFactors = FALSE
   )
   for (i in seq_along(labels)) {
-    lab <- tolower(labels[i])
-    if (!nzchar(lab) || lab %in% tolower(vocab$not_available %||% character())) {
-      next
+    axes <- .e4_axes_from_text(labels[i], vocab)
+    out$tissue[i] <- axes$tissue
+    out$stage[i] <- axes$stage
+    out$condition[i] <- axes$condition
+  }
+  .e4_apply_open_labels(
+    out, labels, llm, vocab,
+    log_path = log_path, cache_path = cache_path
+  )
+}
+
+#' Coarse labels for matrix columns from a sample map
+#'
+#' \code{tissue}, \code{stage}, \code{condition}, and \code{organ} are read as
+#' free text (a TENOR \code{data_description} may sit in \code{tissue}) and
+#' matched to the coarse vocabulary at word boundaries. Matrix column names
+#' stay sample IDs. When \code{llm} is set, samples still labeled tissue
+#' \code{other} are passed to [.e4_apply_open_labels()].
+#' @keywords internal
+.e4_labels_from_sample_map <- function(expression_sample_map,
+                                       vocab,
+                                       samples = NULL,
+                                       llm = NULL,
+                                       log_path = NULL,
+                                       cache_path = NULL) {
+  map <- .coerce_expression_sample_map(expression_sample_map)
+  if (is.null(samples)) {
+    samples <- as.character(map$sample)
+  }
+  samples <- as.character(samples)
+  text_cols <- intersect(names(map), c("tissue", "stage", "condition", "organ"))
+  blob <- rep("", length(samples))
+  if (length(text_cols)) {
+    idx <- match(samples, as.character(map$sample))
+    for (cn in text_cols) {
+      vals <- as.character(map[[cn]][idx])
+      vals[is.na(vals)] <- ""
+      blob <- paste(blob, vals)
     }
-    for (ax in c("tissue", "stage", "condition")) {
-      terms <- as.character(vocab[[ax]] %||% character())
-      hit <- terms[vapply(terms, function(t) {
-        grepl(tolower(t), lab, fixed = TRUE)
-      }, logical(1L))]
-      if (length(hit)) {
-        out[[ax]][i] <- hit[1L]
-      } else if (identical(ax, "tissue")) {
-        out[[ax]][i] <- "other"
+  }
+  mapped <- .e4_map_sample_labels(
+    blob, vocab,
+    llm = llm, log_path = log_path, cache_path = cache_path
+  )
+  mapped$sample <- samples
+  mapped
+}
+
+#' Label every expression sample once for a report
+#'
+#' Coarse vocabulary matching and, when \code{llm} is set, open-label
+#' classification of tissue \code{other}. The result does not depend on a
+#' peak. \code{NULL} when no matrix and no sample map are supplied.
+#' @keywords internal
+.e4_prepare_sample_map <- function(expr_mat = NULL,
+                                   expression_sample_map = NULL,
+                                   llm = NULL,
+                                   log_path = NULL,
+                                   cache_path = NULL) {
+  vocab <- .e4_load_vocab()
+  if (!is.null(expression_sample_map)) {
+    message("E4: classifying expression samples...")
+    return(.e4_labels_from_sample_map(
+      expression_sample_map,
+      vocab,
+      samples = if (!is.null(expr_mat)) colnames(expr_mat) else NULL,
+      llm = llm,
+      log_path = log_path,
+      cache_path = cache_path
+    ))
+  }
+  if (!is.null(expr_mat) && !is.null(colnames(expr_mat))) {
+    message("E4: classifying expression samples...")
+    return(.e4_map_sample_labels(
+      colnames(expr_mat), vocab,
+      llm = llm, log_path = log_path, cache_path = cache_path
+    ))
+  }
+  NULL
+}
+
+#' Words dropped before an open tissue/stage/condition phrase is proposed
+#' @keywords internal
+.e4_open_stopwords <- function() {
+  c(
+    "the", "and", "for", "with", "from", "under", "over", "into", "onto",
+    "after", "before", "during", "whole", "tissue", "tissues", "layer",
+    "layers", "system", "systems", "above", "ground", "sample", "samples",
+    "replicate", "replicates", "rep", "wild", "type", "mock", "treatment",
+    "treatments", "exposure", "exposures", "hours", "hour", "days", "day",
+    "seq", "mrna", "rnaseq", "rna", "genomics", "genome", "biology", "biol",
+    "plant", "plants", "total", "all", "et", "al", "of", "in", "on", "to",
+    "or", "by", "at", "as", "an", "cont", "control", "study", "growth",
+    "chamber", "continuous", "time", "such", "etc", "mutant", "wildtype",
+    "dag", "hrs", "hr"
+  )
+}
+
+#' Short leftover phrases from sample text the coarse vocabulary missed
+#'
+#' Gene IDs, accessions, ontology IDs, and digits are removed. Candidates are
+#' content words (and contiguous two-word names). Generic words such as
+#' \code{layer} and \code{acid} are not candidates.
+#' @keywords internal
+.e4_open_candidates <- function(text) {
+  text <- tolower(as.character(text)[1L])
+  if (length(text) != 1L || is.na(text) || !nzchar(text)) {
+    return(character())
+  }
+  text <- gsub("\\b(?:loc_)?os\\d+[gt]\\d+(?:-\\d+)?\\b", " ", text, perl = TRUE)
+  text <- gsub("\\b(?:sr[rxap]|er[rx]|dr[rx]|gsm|gse)\\d+\\b", " ", text, perl = TRUE)
+  text <- gsub("\\b[a-z]{2,10}:\\d+\\b", " ", text, perl = TRUE)
+  text <- gsub("\\b(?:19|20)\\d{2}\\b", " ", text, perl = TRUE)
+  raw_words <- strsplit(gsub("[^a-z0-9]+", " ", text), "\\s+")[[1L]]
+  raw_words <- raw_words[nzchar(raw_words)]
+  stop <- .e4_open_stopwords()
+  keep <- nchar(raw_words) >= 3L &
+    !grepl("\\d", raw_words) &
+    !raw_words %in% stop
+  words <- raw_words[keep]
+  if (!length(words)) {
+    return(character())
+  }
+  bi <- character()
+  if (length(words) >= 2L) {
+    pos <- which(keep)
+    for (i in seq_len(length(words) - 1L)) {
+      if (pos[i + 1L] != pos[i] + 1L) {
+        next
+      }
+      if (nchar(words[i]) >= 4L && nchar(words[i + 1L]) >= 4L) {
+        bi <- c(bi, paste(words[i], words[i + 1L]))
       }
     }
   }
-  out
+  unique(c(words, bi))
+}
+
+#' Start position of a whole-word phrase, or NA
+#' @keywords internal
+.e4_phrase_pos <- function(text, phrase) {
+  text <- tolower(as.character(text)[1L])
+  parts <- strsplit(tolower(trimws(as.character(phrase)[1L])), "\\s+")[[1L]]
+  parts <- parts[nzchar(parts)]
+  if (!length(parts) || length(text) != 1L || is.na(text) || !nzchar(text)) {
+    return(NA_integer_)
+  }
+  pat <- paste0(
+    "(?<![a-z0-9])",
+    paste(parts, collapse = "[^a-z0-9]+"),
+    "(?![a-z0-9])"
+  )
+  m <- regexpr(pat, text, perl = TRUE)
+  if (m[[1L]] < 1L) NA_integer_ else as.integer(m[[1L]])
+}
+
+#' Accept an LLM label only when it is copied from the phrase
+#' @keywords internal
+.e4_open_label_ok <- function(phrase, axis, label, vocab) {
+  axis <- tolower(trimws(as.character(axis)[1L]))
+  label <- tolower(trimws(as.character(label)[1L]))
+  label <- gsub("\\s+", " ", label)
+  if (!axis %in% c("tissue", "stage", "condition")) {
+    return(NULL)
+  }
+  if (!grepl("^[a-z][a-z -]{2,60}$", label)) {
+    return(NULL)
+  }
+  if (label %in% c(.e4_open_stopwords(), "acid", "cell", "cells")) {
+    return(NULL)
+  }
+  words <- strsplit(label, " ")[[1L]]
+  phrase_l <- tolower(as.character(phrase)[1L])
+  for (w in words) {
+    pat <- paste0("(?<![a-z0-9])", w, "(?![a-z0-9])")
+    if (!grepl(pat, phrase_l, perl = TRUE)) {
+      return(NULL)
+    }
+  }
+  vocab_l <- lapply(vocab[c("tissue", "stage", "condition")], function(x) {
+    tolower(as.character(x))
+  })
+  for (ax in names(vocab_l)) {
+    if (!identical(ax, axis) && label %in% vocab_l[[ax]]) {
+      return(NULL)
+    }
+  }
+  list(axis = axis, label = label)
+}
+
+#' @keywords internal
+.e4_open_label_prompts <- function(phrases) {
+  sys <- paste(
+    "You name leftover phrases from plant RNA-seq sample descriptions.",
+    "Each phrase was not in the coarse tissue vocabulary.",
+    "Accept a phrase only when it is a plant anatomical structure (axis tissue),",
+    "a developmental stage (axis stage), or an experimental condition",
+    "(axis condition).",
+    "Omit person names, cultivars, mutant names, methods, journals, accessions,",
+    "and generic words (layer, tissue, system, sample, cell, acid, exposure,",
+    "treatment).",
+    "A stage or a treatment is not a tissue.",
+    "If a three-letter abbreviation and a longer name in the list name the",
+    "same thing, return only the longer name.",
+    "label must be lowercase words copied from that phrase. Do not invent",
+    "a name that is not in the phrase.",
+    "Omit a phrase when you are unsure.",
+    "Return JSON only:",
+    "{\"labels\":[{\"phrase\":\"...\",\"axis\":\"tissue|stage|condition\",\"label\":\"...\"}]}"
+  )
+  user <- paste0(
+    "Phrases (JSON array):\n",
+    jsonlite::toJSON(as.character(phrases), auto_unbox = TRUE)
+  )
+  list(system = sys, user = user)
+}
+
+#' Parse open-label JSON. NULL means the payload was not usable.
+#' Omitted phrases are explicit rejects.
+#' @keywords internal
+.e4_parse_open_label_json <- function(raw, phrases, vocab) {
+  parsed <- tryCatch(
+    jsonlite::fromJSON(raw, simplifyVector = FALSE),
+    error = function(e) NULL
+  )
+  if (is.null(parsed) || !is.list(parsed) || is.null(parsed$labels)) {
+    return(NULL)
+  }
+  labs <- parsed$labels
+  if (is.data.frame(labs)) {
+    labs <- lapply(seq_len(nrow(labs)), function(i) {
+      as.list(labs[i, , drop = FALSE])
+    })
+  }
+  if (is.list(labs) && !is.null(labs$phrase)) {
+    labs <- list(labs)
+  }
+  if (!is.list(labs)) {
+    return(NULL)
+  }
+  phrase_l <- tolower(phrases)
+  decisions <- setNames(vector("list", length(phrases)), phrases)
+  for (ph in phrases) {
+    decisions[[ph]] <- list(accept = FALSE)
+  }
+  for (rec in labs) {
+    if (!is.list(rec) || is.null(rec$phrase)) {
+      next
+    }
+    ph <- tolower(trimws(as.character(rec$phrase)[1L]))
+    if (!ph %in% phrase_l) {
+      next
+    }
+    orig <- phrases[match(ph, phrase_l)]
+    ok <- .e4_open_label_ok(orig, rec$axis %||% "", rec$label %||% "", vocab)
+    if (is.null(ok)) {
+      decisions[[orig]] <- list(accept = FALSE)
+    } else {
+      decisions[[orig]] <- list(
+        accept = TRUE, axis = ok$axis, label = ok$label
+      )
+    }
+  }
+  decisions
+}
+
+#' @keywords internal
+.e4_read_open_cache <- function(path) {
+  if (is.null(path) || !length(path) || !nzchar(as.character(path)[1L])) {
+    return(list())
+  }
+  path <- path.expand(as.character(path)[1L])
+  if (!file.exists(path)) {
+    return(list())
+  }
+  obj <- tryCatch(
+    jsonlite::fromJSON(path, simplifyVector = FALSE),
+    error = function(e) list()
+  )
+  if (!is.list(obj) || !is.null(obj$accept)) {
+    return(list())
+  }
+  obj
+}
+
+#' @keywords internal
+.e4_write_open_cache <- function(path, cache) {
+  if (is.null(path) || !length(path) || !nzchar(as.character(path)[1L])) {
+    return(invisible(NULL))
+  }
+  path <- path.expand(as.character(path)[1L])
+  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+  line <- jsonlite::toJSON(cache, auto_unbox = TRUE, null = "null", pretty = TRUE)
+  writeLines(as.character(line), path, useBytes = FALSE)
+  invisible(path)
+}
+
+#' One cached LLM pass over unmatched sample phrases
+#'
+#' Returns a named list of decisions. A failed call returns NULL and writes
+#' nothing, so a later run can ask again.
+#' @keywords internal
+.e4_classify_open_phrases <- function(phrases,
+                                     llm,
+                                     vocab,
+                                     log_path = NULL,
+                                     cache_path = NULL) {
+  phrases <- unique(as.character(phrases))
+  phrases <- phrases[!is.na(phrases) & nzchar(phrases)]
+  if (!length(phrases)) {
+    return(list())
+  }
+  cache <- .e4_read_open_cache(cache_path)
+  known <- intersect(phrases, names(cache))
+  decisions <- cache[known]
+  todo <- setdiff(phrases, names(cache))
+  if (!length(todo)) {
+    return(decisions)
+  }
+  prompts <- .e4_open_label_prompts(todo)
+  ask <- function(user_extra = NULL) {
+    user <- prompts$user
+    if (!is.null(user_extra) && nzchar(user_extra)) {
+      user <- paste(user, user_extra, sep = "\n\n")
+    }
+    tryCatch(
+      llmChat(
+        messages = list(
+          list(role = "system", content = prompts$system),
+          list(role = "user", content = user)
+        ),
+        model = llm$model,
+        base_url = llm$base_url,
+        json_mode = TRUE,
+        timeout = llm$timeout %||% 600,
+        temperature = 0
+      ),
+      error = function(e) e
+    )
+  }
+  message(
+    "E4: classifying ", length(todo),
+    " unmatched sample phrase(s)..."
+  )
+  raw <- ask()
+  log_fields <- list(
+    step = "expression_open_labels",
+    source = "expression",
+    model = llm$model %||% NULL,
+    system = prompts$system,
+    user = prompts$user,
+    response = if (inherits(raw, "error")) NULL else as.character(raw)[1L],
+    error = if (inherits(raw, "error")) conditionMessage(raw) else NULL
+  )
+  .llm_append_call_log(log_path, log_fields)
+  if (inherits(raw, "error")) {
+    message("E4: open-label classify failed: ", conditionMessage(raw))
+    return(NULL)
+  }
+  parsed <- .e4_parse_open_label_json(raw, todo, vocab)
+  if (is.null(parsed)) {
+    message("E4: open-label schema scrutiny...")
+    raw2 <- .llm_scrutiny_pass(
+      llm = llm,
+      rules = prompts$system,
+      prior_output = raw,
+      problems = "invalid JSON or missing labels array",
+      extra_user = prompts$user,
+      timeout = llm$timeout %||% 600,
+      log_path = log_path,
+      log_fields = list(source = "expression", model = llm$model %||% NULL)
+    )
+    if (inherits(raw2, "error")) {
+      message("E4: open-label scrutiny failed")
+      return(NULL)
+    }
+    parsed <- .e4_parse_open_label_json(raw2, todo, vocab)
+    if (is.null(parsed)) {
+      message("E4: open-label JSON still unusable; unmatched tissues stay other")
+      return(NULL)
+    }
+  }
+  for (ph in names(parsed)) {
+    cache[[ph]] <- parsed[[ph]]
+    decisions[[ph]] <- parsed[[ph]]
+  }
+  .e4_write_open_cache(cache_path, cache)
+  decisions
+}
+
+#' Replace tissue \code{other} with an LLM-accepted plant structure name
+#'
+#' Only rows whose coarse tissue label is \code{other} are classified, so a
+#' sample already labeled \code{shoot} or \code{leaf} is left unchanged.
+#' Accepted stage and condition names fill those axes only when they are
+#' still empty. Among accepted names on one axis, the earliest phrase in the
+#' text wins. A failed LLM call leaves the coarse labels in place.
+#' @keywords internal
+.e4_apply_open_labels <- function(mapped,
+                                  texts,
+                                  llm,
+                                  vocab,
+                                  log_path = NULL,
+                                  cache_path = NULL) {
+  if (is.null(llm) || is.null(llm$model) || is.null(mapped) || !nrow(mapped)) {
+    return(mapped)
+  }
+  texts <- as.character(texts)
+  if (length(texts) != nrow(mapped)) {
+    return(mapped)
+  }
+  idx <- which(mapped$tissue == "other" & nzchar(trimws(texts)))
+  if (!length(idx)) {
+    return(mapped)
+  }
+  phrases <- unique(unlist(
+    lapply(texts[idx], .e4_open_candidates),
+    use.names = FALSE
+  ))
+  phrases <- sort(phrases[nzchar(phrases)])
+  if (!length(phrases)) {
+    return(mapped)
+  }
+  # Ask in stable chunks so one long list cannot swallow the call.
+  decisions <- list()
+  chunks <- split(phrases, ceiling(seq_along(phrases) / 40L))
+  for (ch in chunks) {
+    part <- .e4_classify_open_phrases(
+      ch, llm, vocab,
+      log_path = log_path, cache_path = cache_path
+    )
+    if (is.null(part)) {
+      next
+    }
+    decisions[names(part)] <- part
+  }
+  accepted <- Filter(function(d) isTRUE(d$accept), decisions)
+  if (!length(accepted)) {
+    return(mapped)
+  }
+  for (i in idx) {
+    best <- list(
+      tissue = list(pos = Inf, n = -1L, label = NA_character_),
+      stage = list(pos = Inf, n = -1L, label = NA_character_),
+      condition = list(pos = Inf, n = -1L, label = NA_character_)
+    )
+    for (ph in names(accepted)) {
+      d <- accepted[[ph]]
+      pos <- .e4_phrase_pos(texts[i], ph)
+      if (is.na(pos)) {
+        next
+      }
+      ax <- d$axis
+      cur <- mapped[[ax]][i]
+      open_axis <- if (identical(ax, "tissue")) {
+        identical(cur, "other")
+      } else {
+        .e4_is_unavailable(cur)
+      }
+      if (!isTRUE(open_axis)) {
+        next
+      }
+      n <- nchar(d$label)
+      if (pos < best[[ax]]$pos || (pos == best[[ax]]$pos && n > best[[ax]]$n)) {
+        best[[ax]] <- list(pos = pos, n = n, label = d$label)
+      }
+    }
+    for (ax in names(best)) {
+      if (!is.na(best[[ax]]$label)) {
+        mapped[[ax]][i] <- best[[ax]]$label
+      }
+    }
+  }
+  mapped
 }
 
 #' Soft check for row-Z–like expression matrices (never hard-stops).
@@ -1920,45 +2477,9 @@
   list(system = sys, user = user, return_key = "domains")
 }
 
-# ---- E8 / E9 ----
+# ---- E9 ----
 
 #' @keywords internal
-.e8_build_payload <- function(gene_id, name = NULL, prose, coded) {
-  list(
-    Gene_ID = gene_id,
-    Name = name %||% "",
-    prose = prose,
-    coded = coded
-  )
-}
-
-#' @keywords internal
-.e8_prompts <- function(payload) {
-  qual <- list(
-    Gene_ID = payload$Gene_ID,
-    Name = payload$Name %||% "",
-    prose = payload$prose,
-    coded = .e_coded_qualitative(payload$coded)
-  )
-  sys <- paste(
-    "You write a brief English summary of prior source prose for one gene.",
-    "Prefer coded category labels over prose if they conflict. Do not invent facts.",
-    "You MUST include one short clause that composite / ranking cues are",
-    "peak-relative (within this peak), not absolute strength across peaks.",
-    .e_no_digits_prose_rule(),
-    "Do not write validity/caveats (that is a separate step).",
-    "Return JSON only: {\"summary\": \"...\"}."
-  )
-  user <- paste0(
-    "Payload JSON:\n",
-    jsonlite::toJSON(qual, auto_unbox = TRUE, null = "null"),
-    "\nWrite summary with category words only;",
-    " echo label digits only — no invented quantities.",
-    " Mention that scores are peak-relative."
-  )
-  list(system = sys, user = user, return_key = "summary")
-}
-
 #' @keywords internal
 .e9_build_payload <- function(gene_id,
                               name = NULL,
@@ -2041,26 +2562,98 @@
   list(system = sys, user = user, return_key = "validity")
 }
 
-# ---- E10 interpretation (after Brief summary) ----
+# ---- E10 interpretation ----
 
+#' Literature paths for one rank row
+#'
+#' Each record is one directed path from this gene to a phenotype node.
+#' \code{relation} is \code{direct} for one edge and \code{indirect} for two
+#' or more. Older evidence without \code{path_relations} keeps the path text
+#' and marks \code{relation} as \code{unspecified}.
 #' @keywords internal
+.e_literature_relations <- function(row) {
+  one <- function(path, n_edges, relation) {
+    path <- as.character(path)[1L]
+    n <- suppressWarnings(as.integer(n_edges)[1L])
+    rel <- as.character(relation)[1L]
+    if (!nzchar(rel) || is.na(rel)) {
+      rel <- if (is.finite(n) && n >= 2L) {
+        "indirect"
+      } else if (is.finite(n)) {
+        "direct"
+      } else {
+        "unspecified"
+      }
+    }
+    list(
+      path = path,
+      n_edges = if (is.finite(n)) n else NA_integer_,
+      relation = rel
+    )
+  }
+  from_rels <- function(rels) {
+    if (is.null(rels) || !length(rels)) {
+      return(list())
+    }
+    if (is.data.frame(rels)) {
+      if (!nrow(rels) || !"path" %in% names(rels)) {
+        return(list())
+      }
+      return(lapply(seq_len(nrow(rels)), function(i) {
+        one(rels$path[i], rels$n_edges[i], rels$relation[i])
+      }))
+    }
+    if (!is.null(rels$path)) {
+      return(list(one(rels$path, rels$n_edges, rels$relation)))
+    }
+    out <- list()
+    for (el in rels) {
+      if (is.list(el) && !is.null(el$path)) {
+        out[[length(out) + 1L]] <- one(el$path, el$n_edges, el$relation)
+      }
+    }
+    out
+  }
+  if (is.null(row)) {
+    return(list())
+  }
+  if (is.data.frame(row)) {
+    if (!nrow(row)) {
+      return(list())
+    }
+    row <- row[1L, , drop = FALSE]
+  }
+  ev <- .report_row_evidence(row)
+  lit <- ev$literature
+  if (is.null(lit)) {
+    return(list())
+  }
+  rels <- from_rels(lit$details$path_relations)
+  if (length(rels)) {
+    return(rels)
+  }
+  snippets <- as.character(unlist(lit$snippets %||% character(), use.names = FALSE))
+  snippets <- unique(snippets[!is.na(snippets) & nzchar(snippets)])
+  lapply(snippets, function(path) one(path, NA_integer_, "unspecified"))
+}
+
 .e10_build_payload <- function(gene_id,
                                name = NULL,
-                               trait_text = NULL,
+                               phenotype = NULL,
                                prose,
-                               summary_text = NULL,
-                               coded) {
+                               coded,
+                               literature = NULL) {
   list(
     Gene_ID = gene_id,
     Name = name %||% "",
-    trait_text = as.character(trait_text %||% "")[1L],
-    summary = as.character(summary_text %||% "")[1L],
+    phenotype = as.character(phenotype %||% "")[1L],
     prose = prose %||% list(),
-    coded = coded
+    coded = coded,
+    literature = literature %||% list()
   )
 }
 
-#' Integrated free-form assessment grounded on E1–E8
+#' Integrated free-form assessment grounded on E1–E7 and literature
 #'
 #' Plausibility label is code-assigned (idea 9); LLM must echo
 #' \code{payload$plausibility_label} and must not choose another label.
@@ -2072,41 +2665,103 @@
   if (!label %in% .plausibility_labels) {
     label <- "insufficient_evidence"
   }
+  overlaps <- lapply(payload$coded$domain_overlaps %||% list(), function(d) {
+    if (!is.list(d)) {
+      return(NULL)
+    }
+    list(
+      name = as.character(d$name %||% "")[1L],
+      worst_overlapping_impact = as.character(
+        d$worst_overlapping_impact %||% ""
+      )[1L]
+    )
+  })
+  overlaps <- Filter(function(d) {
+    !is.null(d) && (nzchar(d$name) || nzchar(d$worst_overlapping_impact))
+  }, overlaps)
   qual <- list(
     Gene_ID = payload$Gene_ID,
     Name = payload$Name %||% "",
-    trait_text = payload$trait_text %||% "",
-    summary = payload$summary %||% "",
+    phenotype = as.character(payload$phenotype %||% "")[1L],
     prose = payload$prose %||% list(),
     coded = .e_coded_qualitative(payload$coded),
+    domain_overlaps = overlaps,
     plausibility_label = label,
     claim_rows = payload$claim_rows %||% list(),
-    hypothesis_views = payload$hypothesis_views %||% list(),
-    view_conflicts = payload$view_conflicts %||% list()
+    literature = payload$literature %||% list()
   )
   sys <- paste(
-    "You are a plant genetics analyst. Primary inputs are the claim triangulation",
-    "rows, hypothesis-card views, and view-conflict notes (when provided), plus",
-    "the brief summary / prose. Do NOT invent causal links, Gene_IDs, pathways,",
-    "or traits absent from those inputs. Do NOT declare a single winning gene",
-    "across views; keep competing champions as co-existing hypotheses.",
-    "Base every claim on the supplied materials; do not invent",
-    "pathways, orthologs, phenotypes, or numbers absent from the payload.",
+    "You are a plant genetics analyst. Write only about this Gene_ID.",
+    "From this JSON only, judge how plausible this gene is as the causal",
+    "gene for the GWAS peak of the phenotype named in phenotype, by how",
+    "the supplied channels fit together.",
+    "Also judge whether the supplied variants are expected to change this",
+    "gene's function or its protein's function. Keep that separate from how",
+    "strongly the gene is linked to the phenotype.",
+    "SnpEff labels: HIGH can disrupt the protein; MODERATE may change it;",
+    "LOW is unlikely to change the protein; MODIFIER does not show a protein",
+    "change, so the variant's actual effect is unclear.",
+    "Use worst_impact, the impact count bands, snpeff prose, and",
+    "domain_overlaps. Each domain_overlaps entry is a domain a variant on",
+    "this gene overlaps, with that overlap's impact.",
+    "When the gene-trait link is supported but every supplied impact is",
+    "MODIFIER, say that the link looks strong and that the actual effect of",
+    "the variants is unclear.",
+    "When a HIGH-impact variant overlaps a named domain, name that domain.",
+    "Name a molecular function, such as transcription factor, only when",
+    "annotation, ontology, or another supplied row states it, and say the",
+    "protein's function may be seriously affected.",
+    "When domain_overlaps is empty, do not invent a domain. When no SnpEff",
+    "impact is supplied, do not invent an effect.",
+    "Primary inputs are this gene's claim rows, prose, and literature paths.",
+    "phenotype is the name of the scanned trait. It is not evidence that",
+    "this gene affects that trait.",
+    "Do not quote or list keyword-query phrases. Do not add trait names",
+    "that are absent from the supplied evidence.",
+    "State a gene-trait link only when annotation, ontology, a literature",
+    "path, or another supplied evidence row states that link.",
+    "Keyword prose summarizes the annotation text even when no phenotype",
+    "keyword matched. Use that description as evidence of what the gene is.",
+    "When it names a class that does not fit the phenotype, such as a",
+    "transposon, treat that as a reason to doubt this gene as the causal gene.",
+    "Do NOT name, compare, or discuss any other candidate gene.",
+    "Intermediate nodes on this gene's literature paths may be named only",
+    "as steps on that path.",
+    "Do NOT invent tissue names, pathways, traits, orthologs, or numbers",
+    "absent from the supplied materials.",
+    "Numbers that appear only as part of provided annotation labels or IDs",
+    "may be echoed exactly as in the payload.",
     "A credible set does NOT prove the causal SNP or gene — say so when",
     "resolution is weak or mapping is multi-gene.",
+    "literature is supplied evidence of a relationship between this gene and",
+    "a phenotype. Each literature record is one directed path from this gene",
+    "to a phenotype node. relation direct means one edge and no intermediate",
+    "node. relation indirect means two or more edges, so the phenotype is",
+    "reached through intermediate nodes. When literature is non-empty,",
+    "describe each path and say whether that relationship is direct or",
+    "indirect. When the literature list is empty, omit literature;",
+    "do not write that literature is absent.",
+    "Do not walk through the channels one by one and restate each channel",
+    "sentence. You may use a channel sentence as evidence and state a",
+    "similar reading of that channel when it bears on the judgment.",
+    "Write in this order: where the supplied channels agree; where support",
+    "is weak or missing; then the combined judgment.",
+    "Several sentences are enough. Wording is free within these limits.",
     "The Plausibility label is ALREADY DECIDED by code as",
     paste0("'", label, "'."),
     "You MUST end with exactly one line: Plausibility:", label,
     "Do not choose a different label.",
-    .e_no_digits_prose_rule(),
     "Return JSON only: {\"interpretation\": \"...\"}."
   )
   user <- paste0(
     "Payload JSON:\n",
     jsonlite::toJSON(qual, auto_unbox = TRUE, null = "null"),
-    "\nWrite an integrated interpretation (several sentences OK);",
-    " finish with Plausibility: ", label, ";",
-    " use category words only — no invented quantities."
+    "\nFrom this JSON, judge how the channels fit together and how plausible",
+    " this gene is as the causal gene for the GWAS peak of the named",
+    " phenotype, and whether the variants are expected to change the gene",
+    " or protein function. Where support agrees, where it is weak or",
+    " missing, then the combined judgment. Several sentences are enough.",
+    " Finish with Plausibility: ", label, "."
   )
   list(system = sys, user = user, return_key = "interpretation")
 }
@@ -2438,26 +3093,14 @@
     domain_match_warning = ov$warning
   )
 
-  # E8
-  p8 <- .e8_build_payload(gene_id, name, prose, coded)
-  res8 <- .e_call_source(
-    "summary", gene_id, p8,
-    .e8_prompts(p8)$system, .e8_prompts(p8)$user, "summary",
-    llm,
-    log_path = log_path,
-    peak_id = peak_id,
-    pheno = pheno
-  )
-  results$summary <- res8
-
   # E10 — free interpretation; Plausibility label from code (idea 9)
   p10 <- .e10_build_payload(
     gene_id = gene_id,
     name = name,
-    trait_text = trait_text,
+    phenotype = pheno,
     prose = prose,
-    summary_text = res8$text,
-    coded = coded
+    coded = coded,
+    literature = .e_literature_relations(cand_row)
   )
   p10$plausibility_label <- assignPlausibilityLabel(
     row = cand_row,
@@ -2467,7 +3110,8 @@
   p10$plausibility_meta <- .plausibility_run_meta(
     cfg$plausibility %||% loadPlausibilityConfig()
   )
-  # Idea 2 + idea 6 narrative: claim rows for this gene as primary input
+  # Claim rows for this gene only. Peak-wide champions stay in the debate
+  # section; they are not part of this gene's interpretation.
   p10$claim_rows <- buildClaimTriangulation(
     gene_rows = if (is.data.frame(cand_row)) cand_row else {
       as.data.frame(cand_row, stringsAsFactors = FALSE)
@@ -2475,8 +3119,6 @@
     coded_by_gene = setNames(list(coded), gene_id),
     active_sources = cfg$active_sources %||% NULL
   )
-  p10$hypothesis_views <- cfg$hypothesis_views %||% list()
-  p10$view_conflicts <- cfg$view_conflicts %||% list()
   res10 <- .e_call_source(
     "interpretation", gene_id, p10,
     .e10_prompts(p10)$system, .e10_prompts(p10)$user, "interpretation",
@@ -2489,7 +3131,7 @@
   res10$plausibility_meta <- p10$plausibility_meta
   results$interpretation <- res10
 
-  # E9 — coded only (no E1–E8 prose)
+  # E9 — coded mapping metrics (no source prose)
   csinfo <- .e_cs_chr_minmax(credible_set)
   p9 <- .e9_build_payload(
     gene_id, name, coded, resolution,
@@ -2510,7 +3152,7 @@
     results = results, prose = prose, coded = coded,
     payloads = list(
       e1 = p1, e2 = p2, e3 = p3, e4 = p4, e5 = p5, e6 = p6, e7 = p7,
-      e8 = p8, e10 = p10, e9 = p9
+      e10 = p10, e9 = p9
     ),
     # Run-metadata inputs (M1 span grounding, M14 GO/KEGG narrative enrichment)
     agentic = list(span = g1$meta, go = go_meta, kegg = kegg_meta)
@@ -2528,6 +3170,8 @@
                                snpeff = NULL,
                                interpro = NULL,
                                expr_mat = NULL,
+                               expression_sample_map = NULL,
+                               sample_map = NULL,
                                trait_text = NULL,
                                query = NULL,
                                keyword_hits_by_gene = NULL,
@@ -2564,18 +3208,28 @@
     ann_map <- classifyAnnColumns(ann, llm = llm)
     .write_ann_column_map(work_dir, ann_map)
   }
-  sample_map <- NULL
-  if (!is.null(expr_mat) && !is.null(colnames(expr_mat))) {
-    sample_map <- .e4_map_sample_labels(colnames(expr_mat), .e4_load_vocab())
-  }
-  gene_results <- list()
-  b5_failures <- list()
-  n_genes <- nrow(genes)
   log_path <- if (!is.null(work_dir) && nzchar(as.character(work_dir)[1L])) {
     file.path(work_dir, "llm_calls.jsonl")
   } else {
     NULL
   }
+  open_cache <- if (!is.null(log_path)) {
+    file.path(work_dir, "expression_open_labels.json")
+  } else {
+    NULL
+  }
+  if (is.null(sample_map)) {
+    sample_map <- .e4_prepare_sample_map(
+      expr_mat = expr_mat,
+      expression_sample_map = expression_sample_map,
+      llm = llm,
+      log_path = log_path,
+      cache_path = open_cache
+    )
+  }
+  gene_results <- list()
+  b5_failures <- list()
+  n_genes <- nrow(genes)
   message("E: ", n_genes, " gene(s) for peak ", peak_id %||% "?")
   for (i in seq_len(n_genes)) {
     gid <- genes$Gene_ID[i]
@@ -2690,7 +3344,6 @@
     go = ui$go %||% "GO",
     kegg = ui$kegg %||% "KEGG",
     domains = ui$domains %||% "Domains",
-    summary = ui$summary %||% "Brief summary",
     interpretation = ui$interpretation %||% "Integrated interpretation",
     validity = ui$validity
   )
@@ -2783,7 +3436,7 @@
     }
     for (src in c(
       "keywords", "expression", "go", "kegg", "domains",
-      "summary", "interpretation", "validity"
+      "interpretation", "validity"
     )) {
       res <- gr$results[[src]]
       overlap_html <- if (identical(src, "domains")) {

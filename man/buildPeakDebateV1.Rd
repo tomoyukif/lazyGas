@@ -2,20 +2,36 @@
 % Please edit documentation in R/debate-v1.R
 \name{buildPeakDebateV1}
 \alias{buildPeakDebateV1}
-\title{Build a short A vs B debate packet for one peak (no standing agents)}
+\title{Build a peak debate packet for the supplied candidate rows}
 \usage{
-buildPeakDebateV1(rank_peak, reinterpret_peak = NULL, claim_table = NULL)
+buildPeakDebateV1(
+  rank_peak,
+  reinterpret_peak = NULL,
+  claim_table = NULL,
+  interpretations = NULL
+)
 }
 \arguments{
-\item{rank_peak}{Ranked candidates for one peak.}
+\item{rank_peak}{Ranked candidates for one peak. Row order follows
+\code{rank_within_peak} when that column exists. Rank and score columns
+are not copied into the prompt.}
 
-\item{reinterpret_peak}{Optional peak list from PeakReinterpretation.}
+\item{reinterpret_peak}{Ignored. Hypothesis-card fields are not debate inputs.}
 
-\item{claim_table}{Optional claim triangulation for the peak genes.}
+\item{claim_table}{Ignored. Claim rows are not debate inputs.}
+
+\item{interpretations}{Named character vector or list of Integrated
+interpretation text, keyed by \code{Gene_ID}. A data frame with
+\code{Gene_ID} and \code{interpretation} is also accepted. Genes with no
+entry are sent with an empty interpretation.}
 }
 \value{
 List with candidates, code_facts, and prompt payloads.
 }
 \description{
-Build a short A vs B debate packet for one peak (no standing agents)
+\code{llm_report()} passes the Candidate list (composite \code{top_n}).
+Every supplied row is a comparison candidate. The model sees each gene's
+Integrated interpretation and no scores, claims, or separate Plausibility
+field. \code{A} and \code{B} repeat the first two rows for earlier callers
+and are not sent in the prompt.
 }

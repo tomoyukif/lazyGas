@@ -9,7 +9,8 @@
   query,
   language = "en",
   llm = NULL,
-  selection_map = NULL
+  selection_map = NULL,
+  peak_id = NULL
 )
 }
 \description{

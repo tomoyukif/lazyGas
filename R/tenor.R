@@ -171,7 +171,10 @@ tenorCacheDir <- function(object = NULL, out_dir = NULL) {
 #'
 #' @return A data.frame summarizing download status per gene
 #'   (\code{gene_id}, \code{locus_id}, \code{transcript_id}, \code{path},
-#'   \code{status}, \code{n_rows}).
+#'   \code{status}, \code{n_rows}). \code{status} is \code{downloaded},
+#'   \code{cached}, \code{empty}, \code{no_transcript}, or
+#'   \code{lookup_failed}. \code{lookup_failed} means the feature response
+#'   was not JSON. \code{no_transcript} means the JSON listed no transcript.
 #' @export
 #'
 #' @examples
@@ -231,9 +234,21 @@ downloadTenorExpression <- function(gene_ids,
           warning("Feature lookup failed for ", gid, ": ",
                   conditionMessage(e), call. = FALSE)
         }
-        NULL
+        structure(list(), class = "rapdb_lookup_failed")
       }
     )
+    if (inherits(feat, "rapdb_lookup_failed")) {
+      rows[[i]] <- data.frame(
+        gene_id = gid,
+        locus_id = NA_character_,
+        transcript_id = NA_character_,
+        path = path,
+        status = "lookup_failed",
+        n_rows = 0L,
+        stringsAsFactors = FALSE
+      )
+      next
+    }
     transcripts <- .rapdb_transcript_ids(feat, gene_id = gid)
     if (!length(transcripts)) {
       rows[[i]] <- data.frame(

@@ -2,11 +2,11 @@
 % Please edit documentation in R/gene-evidence.R
 \name{.evidence_network_channel}
 \alias{.evidence_network_channel}
-\title{Literature / ortholog network channel (path reachability → 1/0)}
+\title{Literature / ortholog network channel (directed path → 1/0)}
 \usage{
 .evidence_network_channel(source, gene_id, gene_rows, query, edges)
 }
 \description{
-Literature / ortholog network channel (path reachability → 1/0)
+Literature / ortholog network channel (directed path → 1/0)
 }
 \keyword{internal}

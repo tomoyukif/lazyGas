@@ -10,7 +10,8 @@
   credible_set,
   gff_windows,
   snpeff = NULL,
-  top_n = Inf
+  top_n = Inf,
+  keep_ids = NULL
 )
 }
 \description{

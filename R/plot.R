@@ -191,8 +191,16 @@ setMethod("plotPeaks",
     signif_peak$hover <- .peak_hover_label(signif_peak)
   }
 
-  # Create ggplot object
-  p <- ggplot() +
+  # Create ggplot object. White rules sit in the inter-chromosome gaps.
+  p <- ggplot()
+  if (length(coords$boundaries)) {
+    p <- p + geom_vline(
+      xintercept = coords$boundaries,
+      color = "white",
+      linewidth = 0.6
+    )
+  }
+  p <- p +
     geom_line(data = peakcall,
               mapping = aes(
                 x = .data$genome_x,

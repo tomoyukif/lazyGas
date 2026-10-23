@@ -2,11 +2,11 @@
 % Please edit documentation in R/gene-evidence.R
 \name{.evidence_graph_adjacency}
 \alias{.evidence_graph_adjacency}
-\title{Build undirected adjacency list from from/to edges}
+\title{Directed adjacency: from -> list(to, label)}
 \usage{
 .evidence_graph_adjacency(edges)
 }
 \description{
-Build undirected adjacency list from from/to edges
+Directed adjacency: from -> list(to, label)
 }
 \keyword{internal}
