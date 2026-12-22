@@ -20,8 +20,11 @@
 #'   \code{_summary.html}).
 #' @param recalc Use recalculated peaks for candidate listing and reports.
 #' @param seed Optional random seed recorded in pipeline metadata.
+#' @param profile \code{"P"} runs the marker pipeline. \code{"G"} runs gene tests,
+#'   gene peaks, and member candidates. Default \code{"P"}.
+#' @param gff is also required for Profile G.
 #' @param ... Arguments passed to \code{scanAssoc()}, \code{callPeakBlock()},
-#'   \code{recalcAssoc()}, \code{listCandidate()}, or reporting functions.
+#'   \code{recalcAssoc()}, \code{listCandidate()}, Profile G functions, or reporting functions.
 #'
 #' @return The \code{LazyGas} object (invisibly).
 #' @export
@@ -35,13 +38,19 @@ runLazyGas <- function(object,
                        out_fn = NULL,
                        recalc = TRUE,
                        seed = NULL,
+                       profile = c("P", "G"),
                        ...) {
   if (!inherits(object, "LazyGas")) {
     stop("'object' must be a LazyGas object.", call. = FALSE)
   }
+  profile <- match.arg(profile)
+  if (identical(profile, "G") && missing(steps)) {
+    steps <- c("gene_scan", "gene_peak", "gene_candidate")
+  }
   steps <- match.arg(
     steps,
-    c("scan", "peakcall", "recalc", "candidate", "fine_mapping", "dashboard", "summary"),
+    c("scan", "peakcall", "recalc", "candidate", "fine_mapping", "dashboard", "summary",
+      "gene_scan", "gene_peak", "gene_candidate"),
     several.ok = TRUE
   )
   if (!is.null(seed)) {
@@ -67,9 +76,15 @@ runLazyGas <- function(object,
     "formula", "null_formula", "conv_fun", "fixed_effect", "geno_format",
     "kruskal", "method"
   )]
-  peak_args <- dots[names(dots) %in% c("signif", "threshold", "limit_peakcall", "n_threads")]
+  peak_args <- dots[names(dots) %in% c("signif", "threshold", "limit_peakcall", "n_threads",
+                                      "pheno", "skip_done")]
   recalc_args <- dots[names(dots) %in% c(
-    "n_threads", "refine_position", "grouping_threshold", "group_retain_fold"
+    "n_threads", "refine_position", "grouping_threshold", "group_retain_fold",
+    "pheno", "skip_done"
+  )]
+  gene_args <- dots[names(dots) %in% c(
+    "pheno", "skip_done", "multi_gds_fn", "use_multi", "missing", "maf",
+    "alpha", "threshold", "limit_peakcall"
   )]
   fm_args <- dots[names(dots) %in% c(
     "recalc", "k_step", "p_threshold", "coverage", "prior_W", "prior_V", "peak_ids"
@@ -78,6 +93,48 @@ runLazyGas <- function(object,
 
   ran <- character()
   skipped <- character()
+
+  if ("gene_scan" %in% steps) {
+    if (is.null(gff)) {
+      stop("gff or gff_fn is required for Profile G.", call. = FALSE)
+    }
+    if (resume && dir.exists(file.path(.store_path(object), "gene_scan"))) {
+      skipped <- c(skipped, "gene_scan")
+    } else {
+      message("runLazyGas: testGeneAssoc()")
+      do.call(testGeneAssoc, c(list(object = object, gff = gff), gene_args))
+      ran <- c(ran, "gene_scan")
+    }
+  }
+  if ("gene_peak" %in% steps) {
+    if (is.null(gff)) {
+      stop("gff or gff_fn is required for Profile G.", call. = FALSE)
+    }
+    if (resume && dir.exists(file.path(.store_path(object), "gene_peak"))) {
+      skipped <- c(skipped, "gene_peak")
+    } else {
+      message("runLazyGas: callGenePeak()")
+      do.call(callGenePeak, c(list(object = object, gff = gff), gene_args))
+      ran <- c(ran, "gene_peak")
+    }
+  }
+  if ("gene_candidate" %in% steps) {
+    if (is.null(gff)) {
+      stop("gff or gff_fn is required for Profile G.", call. = FALSE)
+    }
+    if (resume && dir.exists(file.path(.store_path(object), "gene_candidate"))) {
+      skipped <- c(skipped, "gene_candidate")
+    } else {
+      message("runLazyGas: listGeneCandidate()")
+      listGeneCandidate(
+        object = object,
+        gff = gff,
+        pheno = gene_args$pheno,
+        skip_done = isTRUE(gene_args$skip_done)
+      )
+      ran <- c(ran, "gene_candidate")
+    }
+  }
 
   if ("scan" %in% steps) {
     if (resume && .store_section_exists(object, "scan")) {
@@ -159,7 +216,9 @@ runLazyGas <- function(object,
         snpeff = snpeff,
         ann = ann,
         recalc = recalc,
-        gff_fn = gff_fn
+        gff_fn = gff_fn,
+        pheno = dots$pheno,
+        skip_done = isTRUE(dots$skip_done)
       )
       ran <- c(ran, "candidate")
     }

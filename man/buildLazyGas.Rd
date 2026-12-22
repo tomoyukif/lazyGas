@@ -10,7 +10,8 @@ buildLazyGas(
   overwrite = FALSE,
   create_gds = NULL,
   lazygas_store = "parquet",
-  companion_path = NULL
+  companion_path = NULL,
+  multi_gds_fn = NULL
 )
 }
 \arguments{
@@ -29,6 +30,10 @@ Parquet store (\verb{\{stem\}.lazygas/}).}
 \item{companion_path}{Optional path to an existing companion store when it
 does not sit next to \code{gds_fn} (e.g. Shiny file uploads). See
 \code{\link[=resolveLazyGasPaths]{resolveLazyGasPaths()}}.}
+
+\item{multi_gds_fn}{Optional multi-allelic GDS written by \code{\link[=vcf2gds]{vcf2gds()}}.
+Recorded in companion metadata for Profile G. The biallelic GDS remains
+the file opened here.}
 }
 \description{
 Build a LazyGas object

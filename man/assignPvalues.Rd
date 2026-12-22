@@ -15,6 +15,8 @@ assignPvalues(
   formula = "phe ~ add",
   null_formula = NULL,
   kruskal = NULL,
+  unit = c("marker", "gene"),
+  gff = NULL,
   ...
 )
 }
@@ -44,6 +46,11 @@ statistics). Column names must not duplicate \code{P.model}, \code{FDR},
 
 \item{conv_fun, formula, null_formula, kruskal}{Scan metadata recorded for
 peak calling and recalculation.}
+
+\item{unit}{\code{"marker"} keeps the current marker scan registration.
+\code{"gene"} registers Profile G gene p-values.}
+
+\item{gff}{GFF used to check gene IDs when \code{unit = "gene"}.}
 
 \item{...}{Unused.}
 }

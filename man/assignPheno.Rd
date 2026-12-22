@@ -4,7 +4,7 @@
 \alias{assignPheno}
 \title{Assign phenotype data to a LazyGas object}
 \usage{
-assignPheno(object, pheno, rename = NULL, ...)
+assignPheno(object, pheno, rename = NULL, persist = TRUE, ...)
 }
 \arguments{
 \item{object}{A LazyGas object}

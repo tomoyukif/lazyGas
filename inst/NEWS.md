@@ -5,6 +5,77 @@ the release or documentation update for that version.
 
 ---
 
+## Changes in version 0.12.0 (2026-12-22) — Profile G and genotype QC
+
+### Input and QC
++ Add **`vcf2gds()`**. It reads a VCF once with `SeqArray::seqVCF2GDS()` and
+  writes a biallelic GDS plus an optional multi-allelic GDS. INFO and FORMAT
+  fields are kept. Sites with no ALT are omitted from both files.
++ A GDS written by `gbsrVCF2GDS()` remains valid for Profile P and for Profile G
+  without multi-allelic columns.
++ Open a multi-allelic GDS with `SeqArray::seqOpen()`. `loadGDS()` is for the
+  biallelic GDS.
++ Accept biallelic SNPs and indels as scan input.
++ Count alleles when the GDS stores either `REF,ALT` or `REF/ALT`.
+  `buildLazyGas(create_gds =)` writes the slash form, and Profile P keeps
+  those biallelic markers.
++ `qcMarkers()` reads GT from a `create_gds` file through GBScleanR when the
+  SeqArray genotype node is absent.
++ Add **`qcMarkers()`**. Missingness and MAF are computed from GT / dosage.
+  Defaults stay missing <= 0.2 and MAF >= 0.05. Multi-allelic QC is site-level.
++ Profile P scans biallelic markers. Profile G can split kept multi-allelic
+  sites into ALT dosage columns.
++ Require **GBScleanR (>= 2.7.0)** so `validMar()` is logical.
+
+### Profile G
++ Add **`testGeneAssoc()`**, **`callGenePeak()`**, and **`listGeneCandidate()`**.
++ Gene tests use CDS exons only. Representatives with imputed dosage r^2 >= 0.99
+  are dropped. Genes with at most 40 representatives use unphased string
+  haplotypes; larger genes use centered principal components.
++ Quantitative gene tests reuse one null variance (P3D) and a genome-wide GRM
+  from biallelic markers. Binary Profile G reuses one logistic mixed-model null
+  for score tests.
++ Genome-wide BH uses genes with finite p-values. Peaks keep Gene-FDR <= alpha
+  genes and join same-chromosome genes whose maximum CDS-marker r^2 is >= 0.8.
++ Candidate rows are peak member genes, ordered by chromosome, gene start, and
+  `gene_id`.
++ **`assignPvalues(unit = "gene")`** registers external gene p-values after GFF
+  ID checks. The default `unit = "marker"` keeps marker registration.
++ **`runLazyGas(profile = "G")`** runs `gene_scan`, `gene_peak`, and
+  `gene_candidate`. The default profile is P.
++ Retrieve Profile G tables with `lazyData(..., dataset = "gene_scan")`,
+  `"gene_peak"`, or `"gene_candidate"`.
+
+### Profile P and infrastructure
++ Binary **`scanAssoc(method = "mlm")`** uses the gaston logistic mixed-model
+  score test. Quantitative `mlm` stays a Wald test. Binary `glm` and
+  `recalcAssoc()` stay logistic regression.
++ Prepare an unprepared biallelic GDS once under a lock, then open later
+  sessions as a read-only `GbsrGenotypeData` object.
++ **`closeGDS()`** for `LazyGas` calls `SeqArray::seqClose()` so the next open
+  does not inherit the previous sample or variant selection. Filters stay in
+  memory.
++ Add `pheno` and `skip_done` to peak calling, recalculation, candidate listing,
+  and Profile G steps. Empty peak or candidate results are stored as completed.
++ Reuse chromosome genotypes across phenotypes in `callPeakBlock()` and use
+  `n_threads` in the LD calculation.
++ Lock companion writes, including `meta.json`, snapshots, and the inputs
+  manifest.
++ **`assignPheno(persist = FALSE)`** assigns phenotypes in memory and leaves
+  `meta.json` and the snapshot unchanged.
++ Reduce `.snpeff_index()` memory by keeping chromosome and position for all
+  variants and reading `@ANN` only inside peak ranges.
++ HTML reports distinguish an empty candidate table from a failed candidate
+  step. Shared HTML titles use labels. Profile G reports show Profile and
+  Gene-FDR.
++ `plotPeaks()` draws an empty peak table without requiring a hover column.
++ Add **`mapTraitNames()`**, **`plotCompareManhattan()`**, and
+  **`comparePeakOverlap()`** for batch name maps, overlaid Manhattan plots, and
+  FDR <= 0.05 peak-interval overlap. Scan tables record the p-value kind.
++ Document `vcf2gds()`, `qcMarkers()`, and Profile G in the README and vignette.
+
+---
+
 ## Changes in version 0.11.2 (2026-12-03) — groups parquet colnames safety
 
 ### Companion store / interactive reports

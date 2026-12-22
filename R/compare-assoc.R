@@ -145,6 +145,12 @@ setMethod(
     attr(out, "methods_skipped") <- methods_skipped
     attr(out, "source") <- source
     attr(out, "kinship") <- if (is.null(kinship)) NA_character_ else kinship$label
+    meta <- tryCatch(.store_read_meta(object), error = function(e) list())
+    out$scan_pvalue_type <- if (!is.null(meta$scan_pvalue_type)) {
+      as.character(meta$scan_pvalue_type)[[1L]]
+    } else {
+      "unspecified"
+    }
     out
   }
 )
@@ -518,8 +524,8 @@ setMethod(
     id = snp_id,
     dist = 0,
     pos = pos,
-    A1 = sub(",.+", "", allele),
-    A2 = sub(".+,", "", allele)
+    A1 = .allele_ref(allele),
+    A2 = .allele_alt(allele)
   )
   bed_mat <- gaston::as.bed.matrix(x = gen, fam = fam, bim = bim)
   K <- gaston::GRM(x = bed_mat)
@@ -611,8 +617,8 @@ setMethod(
     id = as.character(variant_ids),
     dist = 0,
     pos = kinship$pos[match(as.character(variant_ids), as.character(kinship$snp_id))],
-    A1 = sub(",.+", "", allele),
-    A2 = sub(".+,", "", allele)
+    A1 = .allele_ref(allele),
+    A2 = .allele_alt(allele)
   )
   bed_mat <- gaston::as.bed.matrix(x = gen_leads, fam = fam, bim = bim)
   fit <- try(
@@ -758,4 +764,118 @@ setMethod(
     Coef[i] <- as.numeric(beta[p])
   }
   list(P = P, Coef = Coef)
+}
+
+#' Map phenotype names between batches
+#'
+#' @param names Character vector of names in the current batch.
+#' @param trait_map Named character vector. Names are external / other-batch
+#'   labels and values are the names used in \code{names}.
+#' @return Character vector of mapped names.
+#' @export
+mapTraitNames <- function(names, trait_map = NULL) {
+  names <- as.character(names)
+  if (is.null(trait_map) || !length(trait_map)) {
+    return(names)
+  }
+  mapped <- unname(trait_map[names])
+  ifelse(is.na(mapped) | !nzchar(mapped), names, mapped)
+}
+
+#' Overlay Manhattan plots from multiple scans
+#'
+#' @param scans Named list of scan data frames with \code{chr}, \code{pos},
+#'   and a p-value column.
+#' @param p_col P-value column name.
+#' @param pvalue_type Label describing the p-value kind.
+#' @export
+plotCompareManhattan <- function(scans, p_col = "P.model", pvalue_type = NULL) {
+  if (!length(scans)) {
+    stop("scans must be a non-empty list.", call. = FALSE)
+  }
+  rows <- lapply(names(scans), function(nm) {
+    df <- scans[[nm]]
+    data.frame(
+      scan = nm,
+      chr = df$chr %||% df$Chr,
+      pos = df$pos %||% df$Pos,
+      p = df[[p_col]],
+      stringsAsFactors = FALSE
+    )
+  })
+  plot_df <- do.call(rbind, rows)
+  plot_df <- plot_df[is.finite(plot_df$p) & plot_df$p > 0, , drop = FALSE]
+  ggplot2::ggplot(plot_df, ggplot2::aes(x = pos, y = -log10(p), color = scan)) +
+    ggplot2::geom_point(alpha = 0.6, size = 0.7) +
+    ggplot2::facet_wrap(~chr, scales = "free_x") +
+    ggplot2::labs(
+      title = "Compare Manhattan",
+      subtitle = if (is.null(pvalue_type)) NULL else paste("p-value:", pvalue_type),
+      x = "Position",
+      y = "-log10(p)"
+    ) +
+    ggplot2::theme_bw()
+}
+
+#' Overlap peak intervals with FDR <= 0.05
+#'
+#' @param peaks_a,peaks_b Peak tables with chromosome and start/end columns.
+#' @param trait_map Optional name map applied to a \code{pheno} column.
+#' @param fdr_col FDR column. Peaks above 0.05 are dropped when the column exists.
+#' @export
+comparePeakOverlap <- function(peaks_a, peaks_b, trait_map = NULL, fdr_col = "FDR") {
+  prep <- function(peaks) {
+    if (is.null(peaks) || !nrow(peaks)) {
+      return(peaks)
+    }
+    if ("pheno" %in% names(peaks)) {
+      peaks$pheno <- mapTraitNames(peaks$pheno, trait_map)
+    }
+    if (fdr_col %in% names(peaks)) {
+      peaks <- peaks[is.finite(peaks[[fdr_col]]) & peaks[[fdr_col]] <= 0.05, , drop = FALSE]
+    }
+    peaks
+  }
+  a <- prep(peaks_a)
+  b <- prep(peaks_b)
+  empty <- data.frame(
+    peak_a = integer(), peak_b = integer(), chr = character(),
+    overlap_start = integer(), overlap_end = integer(),
+    stringsAsFactors = FALSE
+  )
+  if (is.null(a) || is.null(b) || !nrow(a) || !nrow(b)) {
+    return(empty)
+  }
+  chr_a <- as.character(a$chr %||% a$Chr %||% a$chromosome)
+  chr_b <- as.character(b$chr %||% b$Chr %||% b$chromosome)
+  start_a <- as.integer(a$chr_start %||% a$start %||% a$Start)
+  end_a <- as.integer(a$chr_end %||% a$end %||% a$End)
+  start_b <- as.integer(b$chr_start %||% b$start %||% b$Start)
+  end_b <- as.integer(b$chr_end %||% b$end %||% b$End)
+  id_a <- a$peak_ID %||% seq_len(nrow(a))
+  id_b <- b$peak_ID %||% seq_len(nrow(b))
+  rows <- list()
+  for (i in seq_len(nrow(a))) {
+    for (j in seq_len(nrow(b))) {
+      if (!identical(chr_a[[i]], chr_b[[j]])) {
+        next
+      }
+      lo <- max(start_a[[i]], start_b[[j]])
+      hi <- min(end_a[[i]], end_b[[j]])
+      if (is.finite(lo) && is.finite(hi) && lo <= hi) {
+        rows[[length(rows) + 1L]] <- data.frame(
+          peak_a = id_a[[i]],
+          peak_b = id_b[[j]],
+          chr = chr_a[[i]],
+          overlap_start = lo,
+          overlap_end = hi,
+          stringsAsFactors = FALSE
+        )
+      }
+    }
+  }
+  if (!length(rows)) {
+    return(empty)
+  }
+  do.call(rbind, rows)
 }

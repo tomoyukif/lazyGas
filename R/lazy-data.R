@@ -20,7 +20,8 @@ setGeneric("lazyData", function(object,
                                             "simple_candidate", "gene_protein_map",
                                             "qc", "multitrait", "conditional", "compare",
                                             "credible_set", "fine_mapping",
-                                            "pipeline", "phenotype_rank", "phenotype_query"),
+                                            "pipeline", "phenotype_rank", "phenotype_query",
+                                            "gene_scan", "gene_peak", "gene_candidate"),
                                 pheno,
                                 kind = NULL,
                                 ...)
@@ -40,7 +41,8 @@ setMethod("lazyData",
                           "simple_candidate", "gene_protein_map",
                           "qc", "multitrait", "conditional", "compare",
                           "credible_set", "fine_mapping",
-                          "pipeline", "phenotype_rank", "phenotype_query")
+                          "pipeline", "phenotype_rank", "phenotype_query",
+                          "gene_scan", "gene_peak", "gene_candidate")
             )
             if (identical(dataset, "gene_protein_map")) {
               return(.store_read_gene_protein_map(object))
@@ -77,6 +79,23 @@ setMethod("lazyData",
             }
             if (dataset == "pipeline") {
               return(.store_read_section_df(object, "pipeline", "history", pheno_name = NULL))
+            }
+            if (dataset %in% c("gene_scan", "gene_peak", "gene_candidate")) {
+              pheno_name <- .determine_phenotype_name(object = object, pheno = pheno)
+              kind_default <- if (dataset == "gene_scan") {
+                "genes"
+              } else if (dataset == "gene_peak") {
+                if (is.null(kind)) "peaks" else kind
+              } else {
+                "candidate"
+              }
+              if (dataset == "gene_peak" && !is.null(kind)) {
+                kind_default <- kind
+              }
+              return(.store_read_table(
+                object,
+                .store_table_path(object, dataset, kind_default, pheno_name)
+              ))
             }
             if (dataset %in% c("conditional", "compare", "credible_set", "fine_mapping")) {
               pheno_name <- .determine_phenotype_name(object = object, pheno = pheno)

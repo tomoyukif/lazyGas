@@ -189,9 +189,8 @@ prepPhase1JrcWrc <- function(work_dir = NULL,
 #' Phase 1 genotype QC filters (GBScleanR).
 #'
 #' Applies INFO filters, depth via \code{countRead}/\code{setMarFilter}, then
-#' missing / MAF using VCF INFO \code{AN}/\code{AF} (equivalent thresholds to
-#' \code{setMarFilter(missing = 0.2, maf = 0.05)}). \code{countGenotype()} is
-#' avoided because it segfaults on this ~17M-variant GDS.
+#' missing / MAF from GT / dosage (missing <= 0.2, MAF >= 0.05).
+#' \code{countGenotype()} is avoided because it segfaults on this ~17M-variant GDS.
 #'
 #' @param object A \code{LazyGas} / \code{GbsrGenotypeData} object.
 #' @return The filtered object.
@@ -222,8 +221,8 @@ prepPhase1JrcWrc <- function(work_dir = NULL,
   object <- GBScleanR::setMarFilter(object, dp = c(0, 5000))
   message("Markers after dp filter: ", sum(GBScleanR::validMar(object)))
 
-  message("Applying missing/maf via INFO AN/AF (missing<=0.2, maf>=0.05)...")
-  object <- .phase1_filter_missing_maf_from_info(
+  message("Applying missing/maf from GT dosage (missing<=0.2, maf>=0.05)...")
+  object <- .phase1_filter_missing_maf_from_gt(
     object,
     missing = 0.2,
     maf = 0.05
@@ -237,47 +236,28 @@ prepPhase1JrcWrc <- function(work_dir = NULL,
   object
 }
 
-#' Filter markers by missing rate and MAF using INFO AN / AF.
+#' Filter markers by missing rate and MAF using GT / dosage.
 #'
 #' @param object GbsrGenotypeData / LazyGas
 #' @param missing Max missing genotype rate (default 0.2)
 #' @param maf Min minor allele frequency (default 0.05)
 #' @keywords internal
-.phase1_filter_missing_maf_from_info <- function(object,
-                                                 missing = 0.2,
-                                                 maf = 0.05) {
-  if (!requireNamespace("SeqArray", quietly = TRUE)) {
-    stop("Package 'SeqArray' is required for INFO-based missing/maf filter.",
-         call. = FALSE)
+.phase1_filter_missing_maf_from_gt <- function(object,
+                                               missing = 0.2,
+                                               maf = 0.05) {
+  stats <- .biallelic_gt_qc_stats(object)
+  cur <- .valid_mar(object)
+  keep <- is.finite(stats$missing) & stats$missing <= missing &
+    is.finite(stats$maf) & stats$maf >= maf
+  if (length(keep) != length(cur)) {
+    stop("GT QC length does not match the marker count.", call. = FALSE)
   }
-  n_sam <- length(GBScleanR::getSamID(object))
-  cur <- GBScleanR::validMar(object)
-  an <- as.numeric(SeqArray::seqGetData(object, "annotation/info/AN"))
-  af <- as.numeric(SeqArray::seqGetData(object, "annotation/info/AF"))
-  # Diploid: missing ≈ 1 - AN / (2 * n_samples); maf = min(AF, 1-AF)
-  pass_vec <- function(an_v, af_v) {
-    miss_rate <- 1 - an_v / (2 * n_sam)
-    maf_val <- pmin(af_v, 1 - af_v)
-    is.finite(miss_rate) & is.finite(maf_val) &
-      miss_rate <= missing & maf_val >= maf
-  }
-  if (length(an) == length(cur) && length(af) == length(cur)) {
-    keep <- pass_vec(an, af)
-    GBScleanR::validMar(object) <- cur & keep
-  } else if (length(an) == sum(cur) && length(af) == sum(cur)) {
-    keep_valid <- pass_vec(an, af)
-    cur[cur] <- keep_valid
-    GBScleanR::validMar(object) <- cur
-  } else {
-    stop(
-      "INFO AN/AF length unexpected (AN=", length(an),
-      ", AF=", length(af), ", nmar=", length(cur),
-      ", valid=", sum(cur), ").",
-      call. = FALSE
-    )
-  }
+  GBScleanR::validMar(object) <- cur & keep
   object
 }
+
+# Kept as a name used by older Phase 1 notes; the calculation is GT-based.
+.phase1_filter_missing_maf_from_info <- .phase1_filter_missing_maf_from_gt
 
 .phase1_resolve_scan_method <- function(method) {
   if (is.null(method) || !nzchar(as.character(method)[[1L]])) {

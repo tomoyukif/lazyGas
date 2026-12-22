@@ -184,11 +184,15 @@ setMethod("plotPeaks",
   signif_peak <- plot_df[n_peak + n_dummy + seq_len(nrow(signif_min)), , drop = FALSE]
 
   # Hover shows chromosome physical position (bp), not concatenated genome_x
-  if (nrow(peakcall)) {
-    peakcall$hover <- .peak_hover_label(peakcall)
+  peakcall$hover <- if (nrow(peakcall)) {
+    .peak_hover_label(peakcall)
+  } else {
+    character()
   }
-  if (nrow(signif_peak)) {
-    signif_peak$hover <- .peak_hover_label(signif_peak)
+  signif_peak$hover <- if (nrow(signif_peak)) {
+    .peak_hover_label(signif_peak)
+  } else {
+    character()
   }
 
   # Create ggplot object. White rules sit in the inter-chromosome gaps.

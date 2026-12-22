@@ -9,7 +9,8 @@ lazyData(
   object,
   dataset = c("scan", "peakcall", "recalc", "groups", "candidate", "snpeff",
     "simple_candidate", "gene_protein_map", "qc", "multitrait", "conditional", "compare",
-    "credible_set", "fine_mapping", "pipeline", "phenotype_rank", "phenotype_query"),
+    "credible_set", "fine_mapping", "pipeline", "phenotype_rank", "phenotype_query",
+    "gene_scan", "gene_peak", "gene_candidate"),
   pheno,
   kind = NULL,
   ...

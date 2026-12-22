@@ -47,7 +47,12 @@ setMethod("closeGDS",
           "LazyGas",
           function(object, verbose){
             object <- .store_close(object)
-            closefn.gds(gdsfile = object)
+            # SeqArray keeps an in-memory sample/variant selection for each
+            # opened file. closefn.gds() releases the file handle without
+            # SEQ_File_Done, so the next seqOpen() can inherit that selection
+            # and fail with "Invalid dimension". seqClose() frees the selection
+            # and does not write validMar back to the GDS.
+            SeqArray::seqClose(object)
             if(verbose){
               message('The connection to the GDS file was closed.')
             }
@@ -69,6 +74,9 @@ setMethod("closeGDS",
 #' @param companion_path Optional path to an existing companion store when it
 #'   does not sit next to \code{gds_fn} (e.g. Shiny file uploads). See
 #'   [resolveLazyGasPaths()].
+#' @param multi_gds_fn Optional multi-allelic GDS written by [vcf2gds()].
+#'   Recorded in companion metadata for Profile G. The biallelic GDS remains
+#'   the file opened here.
 #' @param create_gds A named list to create a new GDS file with specified genotype and marker information. See the Details section.
 #'
 #' @details
@@ -103,15 +111,16 @@ buildLazyGas <- function(gds_fn = "",
                          overwrite = FALSE,
                          create_gds = NULL,
                          lazygas_store = "parquet",
-                         companion_path = NULL){
+                         companion_path = NULL,
+                         multi_gds_fn = NULL){
   if(!all(sapply(X = create_gds, FUN = is.null))){
     raw_gds <- .createGDS(gds_fn = gds_fn, create_gds = create_gds)
     closefn.gds(gdsfile = raw_gds)
-    out <- loadGDS(x = gds_fn, load_filter = load_filter, verbose = FALSE)
+    out <- .prepare_biallelic_gds(gds_fn, load_filter = load_filter, verbose = FALSE)
 
   } else {
-    # SeqArray connection required by GBScleanR accessors (e.g. getSamID)
-    out <- loadGDS(x = gds_fn, load_filter = load_filter, verbose = FALSE)
+    # Prepare once under a lock, then open without rewriting the GDS.
+    out <- .prepare_biallelic_gds(gds_fn, load_filter = load_filter, verbose = FALSE)
   }
 
   lazygas_store <- as.character(lazygas_store)[1L]
@@ -131,6 +140,24 @@ buildLazyGas <- function(gds_fn = "",
     overwrite = overwrite,
     companion_path = companion_path
   )
+  if (!is.null(multi_gds_fn) && nzchar(multi_gds_fn)) {
+    if (!file.exists(multi_gds_fn)) {
+      stop("Multi-allelic GDS not found: ", multi_gds_fn, call. = FALSE)
+    }
+    multi <- SeqArray::seqOpen(multi_gds_fn, readonly = TRUE)
+    on.exit(SeqArray::seqClose(multi), add = TRUE)
+    left <- as.character(GBScleanR::getSamID(out))
+    right <- as.character(SeqArray::seqGetData(multi, "sample.id"))
+    if (!identical(left, right)) {
+      stop("Sample IDs differ between the biallelic GDS and the multi-allelic GDS.", call. = FALSE)
+    }
+    multi_gds_fn <- normalizePath(multi_gds_fn, winslash = "/", mustWork = TRUE)
+    out@lazydata$multi_gds_fn <- multi_gds_fn
+    meta <- .store_read_meta(out)
+    meta$biallelic_gds <- normalizePath(gds_fn, winslash = "/", mustWork = FALSE)
+    meta$multi_gds <- multi_gds_fn
+    .store_write_meta(out, meta)
+  }
   return(out)
 }
 

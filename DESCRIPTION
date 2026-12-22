@@ -1,20 +1,21 @@
 Package: lazyGas
 Type: Package
 Title: Lazies' genetic association study (lazyGas): genetic association study pipeline for lazy guys
-Version: 0.11.2
-Date: 2026-12-03
+Version: 0.12.0
+Date: 2026-12-22
 Authors@R: person("Tomoyuki", "Furuta", 
            email = "f.tomoyuki@okayama-u.ac.jp",
            role = c("aut", "cre"),
            comment = c(ORCID = "0000-0002-0869-6626"))
 Description: Genetic association study pipeline with companion Parquet storage,
-  peak calling, candidate gene listing, variant viewer, interactive HTML reports,
-  a phenotype explorer Shiny app with GWAS / locus plots and optional local LLM
-  support, and a thin pipeline runner Shiny app. GWAS effect coefficients for
-  continuous traits are reported in original phenotype units.
+  marker scans (Profile P), CDS gene tests (Profile G), peak calling, candidate
+  gene listing, variant viewer, interactive HTML reports, a phenotype explorer
+  Shiny app with GWAS / locus plots and optional local LLM support, and a thin
+  pipeline runner Shiny app. GWAS effect coefficients for continuous traits are
+  reported in original phenotype units.
 License: GPL-3 + file LICENSE
 Encoding: UTF-8
-Depends: GBScleanR
+Depends: GBScleanR (>= 2.7.0)
 Imports: stats, utils, methods, parallel, ggplot2, gdsfmt, GenomeInfoDb, GenomicRanges,
   IRanges, S4Vectors, SNPRelate, SeqArray, cowplot, dplyr, parameters, rtracklayer, vcfR,
   arrow, jsonlite, gaston, plotly, htmltools, reactable, BiocGenerics
@@ -27,6 +28,13 @@ BugReports: https://github.com/tomoyukif/lazyGas/issues
 URL: https://github.com/tomoyukif/lazyGas
 Config/roxygen2/version: 8.0.0
 Collate:
+    'lock.R'
+    'gds-open.R'
+    'vcf2gds.R'
+    'marker-qc.R'
+    'cds-map.R'
+    'gene-test.R'
+    'profile-g.R'
     'lazygas-class.R'
     'store.R'
     'gds-utils.R'

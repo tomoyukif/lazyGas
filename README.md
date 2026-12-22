@@ -1,13 +1,15 @@
 # lazyGas
 
 `lazyGas` is an R package for genetic association studies (GWAS/QTL mapping). It
-loads genotypes from GDS files (via [GBScleanR](https://github.com/tomoyukif/GBScleanR)),
-stores association outputs in a companion Parquet dataset, and provides peak
-calling, candidate-gene listing, lead-marker sensitivity comparison
-(`compareAssoc()`), variant visualization, interactive HTML reports,
-cross-trait analysis, fine-mapping helpers, a thin **pipeline runner** Shiny app
-(`runLazyGasRunner()`), and a **phenotype explorer** Shiny app (`runLazyGasExplorer()`;
-GWAS / locus plots plus optional local LLM support).
+loads genotypes from GDS files (via [GBScleanR](https://github.com/tomoyukif/GBScleanR)
+or `vcf2gds()`), stores association outputs in a companion Parquet dataset, and
+provides a marker scan (Profile P), CDS gene tests (Profile G), peak calling,
+candidate-gene listing, lead-marker sensitivity comparison (`compareAssoc()`),
+variant visualization, interactive HTML reports, cross-trait analysis,
+fine-mapping helpers, a thin **pipeline runner** Shiny app (`runLazyGasRunner()`),
+and a **phenotype explorer** Shiny app (`runLazyGasExplorer()`; GWAS / locus plots
+plus optional local LLM support). Current release: **0.12.0**. See
+`inst/NEWS.md`.
 
 ## Environment setup
 
@@ -55,7 +57,7 @@ devtools::load_all("/path/to/lazyGas")
 | `shiny` | `runLazyGasRunner()` pipeline UI; `runLazyGasExplorer()` phenotype explorer |
 | `base64enc` | Static Manhattan PNGs in HTML reports / explorer (`what = "scan_png"` style) |
 | `rrBLUP` | Optional engine in `compareAssoc()` (P3D / EMMAX-style lead retests) |
-| `DBI`, `RSQLite` | Companion store `lazygas_store = "sqlite"` |
+| `DBI`, `RSQLite` | Listed in Suggests; companion storage is Parquet |
 | `processx` | Background Ollama server from R |
 | `httr2`, `curl` | Local LLM HTTP calls |
 | `rentrez` | Literature evidence in phenotype explorer (optional) |
@@ -195,16 +197,47 @@ Rscript inst/demo/run_explorer_demo.R demo_output/explorer
 ### Loading input data
 
 Genotypes stay in the GDS file; association results go to a companion folder
-`path/to/your/input.lazygas/` (Parquet, default since v0.5.0):
+`path/to/your/input.lazygas/` (Parquet).
+
+From a VCF, `vcf2gds()` reads the file once and writes a biallelic GDS. When
+the VCF contains sites with two or more ALT alleles, it also writes a
+multi-allelic GDS. Pass the biallelic file to `buildLazyGas()`. Pass the
+multi-allelic file when Profile G should use those sites. A GDS written by
+`gbsrVCF2GDS()` can be opened the same way for Profile P and for Profile G
+without multi-allelic columns.
 
 ```R
 library(lazyGas)
 library(GBScleanR)
 
+converted <- vcf2gds(
+  vcf_fn = "path/to/input.vcf",
+  out_biallelic = "path/to/input.biallelic.gds",
+  out_multi = "path/to/input.multi.gds"
+)
+lg <- buildLazyGas(
+  gds_fn = converted$biallelic,
+  multi_gds_fn = converted$multi,
+  load_filter = TRUE,
+  overwrite = FALSE
+)
+```
+
+An existing biallelic GDS:
+
+```R
 gds_fn <- "path/to/your/input.gds"
 lg <- buildLazyGas(gds_fn = gds_fn, load_filter = TRUE, overwrite = FALSE)
-# lazygas_store = "sqlite"  -> single .lazygas.sqlite file
-# lazygas_store = "gds"     -> legacy storage inside the GDS file
+```
+
+### Marker QC
+
+`qcMarkers()` computes missingness and MAF from GT / dosage. Defaults are
+missing <= 0.2 and MAF >= 0.05. Multi-allelic sites are kept or dropped as
+sites.
+
+```R
+lg <- qcMarkers(object = lg, missing = 0.2, maf = 0.05)
 ```
 
 ### Phenotype data
@@ -212,13 +245,15 @@ lg <- buildLazyGas(gds_fn = gds_fn, load_filter = TRUE, overwrite = FALSE)
 ```R
 pheno <- read.csv("path/to/phenotype_data.csv")
 lg <- assignPheno(object = lg, pheno = pheno, rename = "Trait1")
+# assignPheno(..., persist = FALSE) keeps the assignment in this process only
 ```
 
-### Association scan
+### Association scan (Profile P)
 
 Continuous phenotypes are standardized internally for regression; stored
 `Coef.*` columns (e.g. `Coef.add`) are rescaled to **original phenotype units**
 (change in trait per genotype unit). Binary traits use the GLM log-odds scale.
+Profile P uses biallelic markers, including biallelic indels.
 
 ```R
 conv_fun <- makeConvFun(geno_format = "dosage", n_levels = 3)
@@ -230,7 +265,15 @@ scanAssoc(
 )
 ```
 
-### Peak calling, recalc, and candidates
+For GWAS with a mixed model, set `method = "mlm"` and
+`geno_format = "genotype"` (or `"corrected"`). Continuous traits use a Wald
+test. Binary traits use the gaston logistic mixed-model score test.
+
+```R
+scanAssoc(object = lg, geno_format = "genotype", method = "mlm")
+```
+
+### Peak calling, recalc, and candidates (Profile P)
 
 ```R
 callPeakBlock(object = lg, signif = 0.05, threshold = 0.8)
@@ -239,6 +282,9 @@ recalcAssoc(object = lg, refine_position = FALSE, n_threads = 1L)
 gff <- rtracklayer::import.gff("path/to/genes.gff")
 listCandidate(object = lg, gff = gff, recalc = TRUE)
 ```
+
+`callPeakBlock()`, `recalcAssoc()`, and `listCandidate()` accept `pheno` and
+`skip_done` so unfinished phenotypes can be resumed.
 
 Or run the core steps in one call:
 
@@ -253,6 +299,34 @@ lg <- runLazyGas(
 )
 ```
 
+### Gene tests (Profile G, v0.12.0+)
+
+Profile G tests CDS exons. Markers outside those exons, including introns and
+flanks, stay out of the gene test and the gene-gene r^2. Kinship and the
+genome-wide PC1 come from biallelic markers. Default peak alpha is 0.05.
+Candidates are peak member genes, ordered by chromosome, gene start, and
+`gene_id`.
+
+```R
+gff <- rtracklayer::import.gff("path/to/genes.gff")
+lg <- testGeneAssoc(object = lg, gff = gff)
+lg <- callGenePeak(object = lg, gff = gff, alpha = 0.05, threshold = 0.8)
+lg <- listGeneCandidate(object = lg, gff = gff)
+```
+
+Pass `use_multi = TRUE` when the multi-allelic GDS recorded by `buildLazyGas()`
+or given as `multi_gds_fn` should contribute ALT dosage columns. External gene
+p-values can be registered with `assignPvalues(..., unit = "gene", gff = gff)`
+when every `gene_id` matches the GFF.
+
+Or run the gene steps in one call:
+
+```R
+lg <- runLazyGas(object = lg, profile = "G", gff = gff)
+```
+
+The default `runLazyGas()` profile is P.
+
 ### Companion groups tables (v0.11.2+)
 
 `recalc/groups` parquet files can differ in width across phenotypes (empty
@@ -261,7 +335,7 @@ stubs vs full grouping tables). From **0.11.2**, `lazyData(..., dataset =
 `meta$recalc_groups_col_names` when the length does not match `ncol(df)`, so
 HTML export does not abort on heterogeneous companions. Empty groups writes
 use the full six-column schema; meta colnames are not shrunk by narrower
-writes. See `inst/News.md` / `inst/NEWS.md`.
+writes. See `inst/NEWS.md`.
 
 ### Lead sensitivity comparison (`compareAssoc`, v0.11.1+)
 
@@ -294,7 +368,15 @@ scan <- lazyData(object = lg, dataset = "scan", pheno = "Trait1")
 peakcall <- lazyData(object = lg, dataset = "peakcall", pheno = "Trait1")
 recalc <- lazyData(object = lg, dataset = "recalc", pheno = "Trait1")
 cmp <- lazyData(object = lg, dataset = "compare", pheno = "Trait1")
+gene_scan <- lazyData(object = lg, dataset = "gene_scan", pheno = "Trait1")
+gene_peak <- lazyData(object = lg, dataset = "gene_peak", pheno = "Trait1")
+gene_candidate <- lazyData(object = lg, dataset = "gene_candidate", pheno = "Trait1")
 ```
+
+After several scans, `plotCompareManhattan()` overlays the Manhattan plots and
+`comparePeakOverlap()` returns peak intervals with FDR <= 0.05 that overlap
+between two peak tables. `mapTraitNames()` applies an external name map when
+batch labels differ.
 
 `haploPlot()` titles include peak `-log10P` and `Coef.add` (original units for
 continuous traits).

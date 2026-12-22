@@ -10,6 +10,8 @@ callPeakBlock(
   threshold = 0.8,
   limit_peakcall = Inf,
   n_threads = NULL,
+  pheno = NULL,
+  skip_done = FALSE,
   ...
 )
 }

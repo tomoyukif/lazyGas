@@ -39,6 +39,8 @@ setMethod("listCandidate",
                    gff_fn = NULL,
                    snpeff_fn = NULL,
                    ann_fn = NULL,
+                   pheno = NULL,
+                   skip_done = FALSE,
                    ...){
             if (recalc) {
               if (!.store_section_exists(object, "recalc")) {
@@ -78,10 +80,10 @@ setMethod("listCandidate",
               )
             )
 
-            pheno <- getPheno(object = object)
-
-            for(i in seq_along(pheno$pheno_names)){
-              pheno_name <- pheno$pheno_names[i]
+            for (pheno_name in .resolve_pheno_names(object, pheno)) {
+              if (isTRUE(skip_done) && .store_is_done(object, "candidate", pheno_name)) {
+                next
+              }
 
               .candidatelistor(object = object,
                                ann = ann,
@@ -91,6 +93,8 @@ setMethod("listCandidate",
                                recalc = recalc)
 
               .finalize_gdsn_candidate(object = object, pheno_name = pheno_name)
+              .store_mark_done(object, "candidate", pheno_name)
+              gc(verbose = FALSE)
             }
 
             .store_write_inputs_manifest(
@@ -403,13 +407,43 @@ setMethod("listCandidate",
   return(out)
 }
 
+.gdsn_read_index <- function(node, idx) {
+  idx <- as.integer(idx)
+  if (!length(idx)) {
+    return(vector(mode = "integer"))
+  }
+  if (length(idx) > 1L && all(diff(idx) == 1L)) {
+    return(gdsfmt::read.gdsn(node, start = idx[[1L]], count = length(idx)))
+  }
+  gdsfmt::readex.gdsn(node, sel = idx)
+}
+
 #' @importFrom vcfR getFIX getINFO
 .snpeff_index <- function(snpeff) {
+  at_node <- index.gdsn(snpeff$root, "annotation/info/@ANN")
+  n <- objdesp.gdsn(at_node)$dim
+  if (is.null(n) || !length(n)) {
+    n <- 0L
+  }
+  n <- as.integer(n[[1L]])
+  # Prefix sums of @ANN, built in blocks so ANN strings are never loaded whole.
+  prefix <- numeric(n + 1L)
+  block <- 100000L
+  if (n > 0L) {
+    for (start in seq.int(1L, n, by = block)) {
+      idx <- start:min(n, start + block - 1L)
+      vals <- as.numeric(.gdsn_read_index(at_node, idx))
+      prefix[idx + 1L] <- vals
+    }
+    prefix <- cumsum(prefix)
+  }
   list(
-    chr = read.gdsn(index.gdsn(snpeff$root, "chromosome")),
-    pos = read.gdsn(index.gdsn(snpeff$root, "position")),
-    at_ann = read.gdsn(index.gdsn(snpeff$root, "annotation/info/@ANN")),
-    ann_node = index.gdsn(snpeff$root, "annotation/info/ANN")
+    chr_node = index.gdsn(snpeff$root, "chromosome"),
+    pos_node = index.gdsn(snpeff$root, "position"),
+    at_ann_node = at_node,
+    ann_node = index.gdsn(snpeff$root, "annotation/info/ANN"),
+    prefix = prefix,
+    n = n
   )
 }
 
@@ -440,32 +474,42 @@ setMethod("listCandidate",
   if (is.null(snpeff_index)) {
     snpeff_index <- .snpeff_index(snpeff)
   }
-  snpeff_chr <- snpeff_index$chr
-  snpeff_pos <- snpeff_index$pos
-  at_ann <- snpeff_index$at_ann
-  target_chr <- snpeff_chr %in% unique(as.character(peakblock$Chr))
-  if (!any(target_chr)) {
-    return(empty)
-  }
+  peak_chr <- unique(as.character(peakblock$Chr))
   pos_lo <- suppressWarnings(min(as.numeric(peakblock$Pos), na.rm = TRUE))
   pos_hi <- suppressWarnings(max(as.numeric(peakblock$Pos), na.rm = TRUE))
-  if (!is.finite(pos_lo) || !is.finite(pos_hi)) {
+  if (!is.finite(pos_lo) || !is.finite(pos_hi) || !snpeff_index$n) {
     return(empty)
   }
-  target_pos <- snpeff_pos >= pos_lo & snpeff_pos <= pos_hi
-  peak_ann <- target_chr & target_pos
-  if (!any(peak_ann)) {
+  hit_idx <- integer()
+  block <- 100000L
+  for (start in seq.int(1L, snpeff_index$n, by = block)) {
+    idx <- start:min(snpeff_index$n, start + block - 1L)
+    chr_b <- as.character(.gdsn_read_index(snpeff_index$chr_node, idx))
+    pos_b <- as.numeric(.gdsn_read_index(snpeff_index$pos_node, idx))
+    keep <- chr_b %in% peak_chr & pos_b >= pos_lo & pos_b <= pos_hi
+    if (any(keep)) {
+      hit_idx <- c(hit_idx, idx[keep])
+    }
+  }
+  if (!length(hit_idx)) {
     return(empty)
   }
-
-  cum_at_ann <- cumsum(at_ann)
-  peak_ann_cum_at_ann <- cum_at_ann[peak_ann]
-  peak_ann_cum_at_ann_start <- peak_ann_cum_at_ann - at_ann[peak_ann] + 1
+  snpeff_chr <- as.character(.gdsn_read_index(snpeff_index$chr_node, hit_idx))
+  snpeff_pos <- as.numeric(.gdsn_read_index(snpeff_index$pos_node, hit_idx))
+  at_ann <- as.numeric(.gdsn_read_index(snpeff_index$at_ann_node, hit_idx))
+  starts <- snpeff_index$prefix[hit_idx] + 1
+  ends <- snpeff_index$prefix[hit_idx + 1L]
   target_index <- unlist(
     mapply(
-      function(start_i, end_i) seq.int(start_i, end_i),
-      peak_ann_cum_at_ann_start,
-      peak_ann_cum_at_ann,
+      function(start_i, end_i) {
+        if (!is.finite(start_i) || !is.finite(end_i) || end_i < start_i) {
+          integer()
+        } else {
+          seq.int(start_i, end_i)
+        }
+      },
+      starts,
+      ends,
       SIMPLIFY = FALSE,
       USE.NAMES = FALSE
     ),
@@ -474,12 +518,14 @@ setMethod("listCandidate",
   if (!length(target_index)) {
     return(empty)
   }
-  target_ann <- rep(FALSE, max(cum_at_ann))
+  ann_n <- snpeff_index$prefix[[snpeff_index$n + 1L]]
+  target_ann <- rep(FALSE, ann_n)
   target_ann[target_index] <- TRUE
   out <- readex.gdsn(node = snpeff_index$ann_node, sel = list(target_ann))
   if (!length(out)) {
     return(empty)
   }
+  peak_ann <- rep(TRUE, length(hit_idx))
   out[grepl("\\|$", out)] <- paste(out[grepl("\\|$", out)], "")
   out <- strsplit(out, "\\|")
   # Pad ANN fields to a common width before binding rows.

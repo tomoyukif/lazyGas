@@ -13,6 +13,8 @@ setGeneric("callPeakBlock", function(object,
                                      threshold = 0.8,
                                      limit_peakcall = Inf,
                                      n_threads = NULL,
+                                     pheno = NULL,
+                                     skip_done = FALSE,
                                      ...)
   standardGeneric("callPeakBlock"))
 
@@ -23,7 +25,9 @@ setMethod("callPeakBlock",
                    signif,
                    threshold,
                    limit_peakcall,
-                   n_threads){
+                   n_threads,
+                   pheno = NULL,
+                   skip_done = FALSE){
             # Check if scan data exists in the GDS object
             .check_scan_data_exists(object = object)
 
@@ -35,7 +39,9 @@ setMethod("callPeakBlock",
                                   signif = signif,
                                   threshold = threshold,
                                   n_threads = n_threads,
-                                  limit_peakcall = limit_peakcall)
+                                  limit_peakcall = limit_peakcall,
+                                  pheno = pheno,
+                                  skip_done = skip_done)
           }
 )
 
@@ -76,15 +82,25 @@ setMethod("callPeakBlock",
                                   signif,
                                   threshold,
                                   n_threads,
-                                  limit_peakcall) {
-  for(i in seq_along(object@lazydata$pheno_names)){
-    message("Peak calling for the following phenotype: ", object@lazydata$pheno_names[i])
+                                  limit_peakcall,
+                                  pheno = NULL,
+                                  skip_done = FALSE) {
+  geno_cache <- new.env(parent = emptyenv())
+  selection_cache <- new.env(parent = emptyenv())
+  for (pheno_name in .resolve_pheno_names(object, pheno)) {
+    if (isTRUE(skip_done) && .store_is_done(object, "peakcall", pheno_name)) {
+      next
+    }
+    message("Peak calling for the following phenotype: ", pheno_name)
     .peakcaller(object = object,
                 signif = signif,
                 threshold = threshold,
-                pheno_name = object@lazydata$pheno_names[i],
+                pheno_name = pheno_name,
                 n_threads = n_threads,
-                limit_peakcall = limit_peakcall)
+                limit_peakcall = limit_peakcall,
+                geno_cache = geno_cache,
+                selection_cache = selection_cache)
+    .store_mark_done(object, "peakcall", pheno_name)
   }
 }
 
@@ -96,7 +112,9 @@ setMethod("callPeakBlock",
                         threshold,
                         pheno_name,
                         n_threads,
-                        limit_peakcall){
+                        limit_peakcall,
+                        geno_cache = NULL,
+                        selection_cache = NULL){
   if (!.store_is_gds(object)) {
     .store_peak_buffer_init(object, "peakcall", pheno_name)
   }
@@ -119,7 +137,9 @@ setMethod("callPeakBlock",
               pheno_name = pheno_name,
               threshold = threshold,
               n_threads = n_threads,
-              limit_peakcall = limit_peakcall)
+              limit_peakcall = limit_peakcall,
+              geno_cache = geno_cache,
+              selection_cache = selection_cache)
 }
 
 ## Function to get and filter significant p-values
@@ -168,13 +188,19 @@ setMethod("callPeakBlock",
                         pheno_name,
                         threshold,
                         n_threads,
-                        limit_peakcall) {
+                        limit_peakcall,
+                        geno_cache = NULL,
+                        selection_cache = NULL) {
   peak_id <- 0
 
   # Get the genotype format from the object
   geno_format <- .get_geno_format(object = object)
-  geno_cache <- new.env(parent = emptyenv())
-  selection_cache <- new.env(parent = emptyenv())
+  if (is.null(geno_cache)) {
+    geno_cache <- new.env(parent = emptyenv())
+  }
+  if (is.null(selection_cache)) {
+    selection_cache <- new.env(parent = emptyenv())
+  }
   id_is_rowindex <- .peakcall_snp_id_is_rowindex(variables$snp_id)
   rows_by_chr <- .peakcall_rows_by_chr(variables$chr)
 
@@ -341,8 +367,8 @@ setMethod("callPeakBlock",
 
   if (geno_format == "dosage"){
     # Set selection criteria for genotype or dosage data
-    selection <- list(validSam(object = object),
-                      validMar(object = object) & valid_chr)
+    selection <- list(.valid_sam(object = object),
+                      .valid_mar(object = object) & valid_chr)
     node <- "annotation/format/EDS/data"
     is_categorical <- FALSE
 
@@ -364,8 +390,8 @@ setMethod("callPeakBlock",
     # Set selection criteria for genotype data
     obj_desp <- objdesp.gdsn(node = index.gdsn(node = object, path = node))
     selection <- list(rep(TRUE, obj_desp$dim[1]),
-                      validSam(object = object),
-                      validMar(object = object) & valid_chr)
+                      .valid_sam(object = object),
+                      .valid_mar(object = object) & valid_chr)
   }
 
   return(list(node = node, selection = selection, is_categorical = is_categorical))
@@ -472,12 +498,26 @@ setMethod("callPeakBlock",
   if (is_categorical) {
     .ld_identity_categorical(geno, peak_variant_idx, n_threads = n_threads)
   } else {
-    # Single-vector vs matrix Pearson r^2. pairwise.complete.obs is already
-    # fast enough in C for ~1e5–1e6 markers; avoid R-level clean/dirty splits
-    # that copy huge submatrices and regress wall time.
+    n <- ncol(geno)
+    n_threads <- .peakcall_resolve_n_threads(n_threads)
+    peak_col <- geno[, peak_variant_idx]
+    if (n_threads > 1L && n >= 2000L) {
+      chunk <- ceiling(n / n_threads)
+      parts <- split(seq_len(n), ceiling(seq_len(n) / chunk))
+      vals <- parallel::mclapply(
+        parts,
+        function(idx) {
+          as.numeric(stats::cor(peak_col, geno[, idx, drop = FALSE],
+                                use = "pairwise.complete.obs")^2)
+        },
+        mc.cores = min(n_threads, length(parts)),
+        mc.preschedule = TRUE
+      )
+      return(unlist(vals, use.names = FALSE))
+    }
     as.numeric(
       stats::cor(
-        geno[, peak_variant_idx],
+        peak_col,
         geno,
         use = "pairwise.complete.obs"
       )^2

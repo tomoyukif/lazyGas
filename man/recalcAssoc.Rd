@@ -11,6 +11,8 @@ recalcAssoc(
   refine_position = FALSE,
   grouping_threshold = 0.05,
   group_retain_fold = 2,
+  pheno = NULL,
+  skip_done = FALSE,
   ...
 )
 
@@ -19,7 +21,9 @@ recalcAssoc(
   n_threads,
   refine_position,
   grouping_threshold,
-  group_retain_fold
+  group_retain_fold,
+  pheno = NULL,
+  skip_done = FALSE
 )
 }
 \arguments{

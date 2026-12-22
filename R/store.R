@@ -152,7 +152,9 @@ NULL
     meta$lazygas_schema_version <- 1L
   }
   meta_path <- .store_meta_path(object)
-  .write_json_atomic(meta, meta_path, auto_unbox = TRUE, pretty = TRUE)
+  .with_store_lock(object, {
+    .write_json_atomic(meta, meta_path, auto_unbox = TRUE, pretty = TRUE)
+  })
   invisible(NULL)
 }
 
@@ -202,7 +204,12 @@ NULL
     stop("Package 'arrow' is required for Parquet storage.", call. = FALSE)
   }
   dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-  arrow::write_parquet(df, sink = path, compression = "zstd")
+  tmp <- paste0(path, ".tmp.", Sys.getpid())
+  arrow::write_parquet(df, sink = tmp, compression = "zstd")
+  if (!file.rename(tmp, path)) {
+    unlink(tmp)
+    stop("Failed to publish parquet file: ", path, call. = FALSE)
+  }
   invisible(path)
 }
 
@@ -233,7 +240,7 @@ NULL
 
 .store_write_table <- function(object, df, table_id) {
   if (.store_mode(object) == "parquet") {
-    .store_write_parquet(df, table_id)
+    .with_store_lock(object, .store_write_parquet(df, table_id))
   } else {
     con <- .store_sqlite_con(object)
     on.exit(DBI::dbDisconnect(con), add = TRUE)
@@ -408,7 +415,8 @@ NULL
                                    null_formula,
                                    fixed_effect,
                                    conv_fun,
-                                   geno_format) {
+                                   geno_format,
+                                   method = NULL) {
   if (.store_is_gds(object)) {
     .store_additional_info_gds(object, kruskal, formula, null_formula,
                              fixed_effect, conv_fun, geno_format)
@@ -441,6 +449,21 @@ NULL
   meta$geno_format <- as.character(geno_format)
   meta$fixed_effect <- fe
   meta$fixed_effect_col_names <- fe_col
+  if (!is.null(method)) {
+    meta$scan_method <- as.character(method)
+    binary_any <- FALSE
+    if (!is.null(object@lazydata$pheno_type)) {
+      binary_any <- any(isTRUE(object@lazydata$pheno_type$binary) |
+                          object@lazydata$pheno_type$binary %in% TRUE)
+    }
+    meta$scan_pvalue_type <- if (identical(as.character(method), "mlm") && isTRUE(binary_any)) {
+      "gaston_lmm_binary_score"
+    } else if (identical(as.character(method), "mlm")) {
+      "gaston_lmm_quantitative_wald"
+    } else {
+      "glm"
+    }
+  }
   .store_write_meta(object, meta)
   invisible(NULL)
 }
@@ -1336,11 +1359,17 @@ NULL
   if (!is.list(man)) {
     man <- list()
   }
-  man[[as.character(section)[1L]]] <- list(
-    updated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
-    inputs = inputs
-  )
-  .write_json_atomic(man, path, auto_unbox = TRUE, pretty = TRUE, null = "null")
+  .with_store_lock(object, {
+    man <- .store_read_inputs_manifest(object)
+    if (!is.list(man)) {
+      man <- list()
+    }
+    man[[as.character(section)[1L]]] <- list(
+      updated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
+      inputs = inputs
+    )
+    .write_json_atomic(man, path, auto_unbox = TRUE, pretty = TRUE, null = "null")
+  })
   invisible(path)
 }
 

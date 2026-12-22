@@ -15,6 +15,7 @@ runLazyGas(
   out_fn = NULL,
   recalc = TRUE,
   seed = NULL,
+  profile = c("P", "G"),
   ...
 )
 }
@@ -44,8 +45,13 @@ writes under \code{{companion}/reports/{pheno}_dashboard.html} (or
 
 \item{seed}{Optional random seed recorded in pipeline metadata.}
 
+\item{profile}{\code{"P"} runs the marker pipeline. \code{"G"} runs gene tests,
+gene peaks, and member candidates. Default \code{"P"}.}
+
 \item{...}{Arguments passed to \code{scanAssoc()}, \code{callPeakBlock()},
-\code{recalcAssoc()}, \code{listCandidate()}, or reporting functions.}
+\code{recalcAssoc()}, \code{listCandidate()}, Profile G functions, or reporting functions.}
+
+\item{gff}{is also required for Profile G.}
 }
 \value{
 The \code{LazyGas} object (invisibly).

@@ -4,7 +4,7 @@ author:
   - name: "Tomoyuki Furuta"
     affiliation: Institute of Plant Science and Resources, Okayama University, Okayama, Japan
     email: f.tomoyuki@okayama-u.ac.jp
-date: "July 9, 2026"
+date: "December 22, 2026"
 package: lazyGas
 output: 
   BiocStyle::html_document:
@@ -19,9 +19,9 @@ vignette: >
 ## Introduction
 This vignette demonstrates the process of conducting a genetic association study using the `lazyGas` package. We will go through the steps of loading input files, preprocessing data, performing association analysis, and visualizing results.
 
-Companion storage for scan, peak, recalc, and candidate outputs is written by default to a Parquet-backed directory next to the GDS file (or optionally SQLite or the legacy GDS `lazygas/` subtree); see the [Where association results are stored](#where-association-results-are-stored) section.
+Companion storage for scan, peak, recalc, candidate, and Profile G outputs is a Parquet-backed directory next to the GDS file; see the [Where association results are stored](#where-association-results-are-stored) section.
 
-Since v0.5.0, lazyGas also provides a **variant viewer** (`getVariantViewerData()`, `plotVariantViewer()`) and an **interactive dashboard** (`makeInteractiveDashboard()`) that links candidate genes to per-gene variant plots in a single HTML file. Runnable demos are available via `runDashboardDemo()` and, for v0.6+ features, `runMvpDemo()` using bundled files in `inst/extdata/`. Since v0.7.0, the **phenotype explorer** (`runLazyGasExplorer()`, `runExplorerDemo()`) ranks candidates by multi-source evidence with optional local LLM support. Since v0.8.0, GWAS **`Coef.*` columns are stored in original phenotype units** for continuous traits (see [Interpreting scan coefficients](#interpreting-scan-coefficients-coef)). Since v0.9.0, the Shiny explorer also embeds **GWAS overview** and **Locus / variants** plots (same helpers as the HTML dashboard). Since v0.9.1, a separate **pipeline runner** (`runLazyGasRunner()`) runs `buildLazyGas()` → `assignPheno()` → `runLazyGas()` from filesystem paths before handing off to the explorer. Since v0.9.2, explorer sidebar controls are tab-scoped with a dedicated Local LLM diagnostics tab and busy-state progress/locking for rank/chat actions.
+Since v0.5.0, lazyGas also provides a **variant viewer** (`getVariantViewerData()`, `plotVariantViewer()`) and an **interactive dashboard** (`makeInteractiveDashboard()`) that links candidate genes to per-gene variant plots in a single HTML file. Runnable demos are available via `runDashboardDemo()` and, for v0.6+ features, `runMvpDemo()` using bundled files in `inst/extdata/`. Since v0.7.0, the **phenotype explorer** (`runLazyGasExplorer()`, `runExplorerDemo()`) ranks candidates by multi-source evidence with optional local LLM support. Since v0.8.0, GWAS **`Coef.*` columns are stored in original phenotype units** for continuous traits (see [Interpreting scan coefficients](#interpreting-scan-coefficients-coef)). Since v0.9.0, the Shiny explorer also embeds **GWAS overview** and **Locus / variants** plots (same helpers as the HTML dashboard). Since v0.9.1, a separate **pipeline runner** (`runLazyGasRunner()`) runs `buildLazyGas()` → `assignPheno()` → `runLazyGas()` from filesystem paths before handing off to the explorer. Since v0.9.2, explorer sidebar controls are tab-scoped with a dedicated Local LLM diagnostics tab and busy-state progress/locking for rank/chat actions. Since v0.12.0, `vcf2gds()` writes a biallelic GDS from one VCF read, `qcMarkers()` filters markers from GT missingness and MAF, and Profile G tests CDS genes with `testGeneAssoc()`, `callGenePeak()`, and `listGeneCandidate()`.
 
 Load the lazyGas package.
 ```{r message=FALSE, results="hide", warning=FALSE}
@@ -67,7 +67,7 @@ devtools::load_all("/path/to/lazyGas")
 |---------|---------|
 | `shiny` | `runLazyGasRunner()` pipeline UI; `runLazyGasExplorer()` (GWAS / locus / ranking / chat) |
 | `base64enc` | Static Manhattan PNG in HTML / explorer |
-| `DBI`, `RSQLite` | `lazygas_store = "sqlite"` |
+| `DBI`, `RSQLite` | Listed in Suggests; companion storage is Parquet |
 | `processx` | Background Ollama from R |
 | `httr2`, `curl` | Local LLM HTTP API |
 | `rentrez` | PubMed literature evidence (explorer; optional) |
@@ -102,10 +102,31 @@ file.exists(file.path(out_dir, "lazygas_dashboard.html"))
 <br><br>
 
 ## Loading Input GDS file and Building a LazyGas Object
-The lazyGas package was primarily designed to take as input a GDS file created 
-using the `r Biocpkg("GBScleanR")` package. If you have a VCF file for 
-regression analysis, you can convert it to a GDS file using the gbsrVCF2GDS()
-function in GBScleanR.  
+The lazyGas package takes as input a biallelic GDS file. A GDS file created
+with `gbsrVCF2GDS()` in the `r Biocpkg("GBScleanR")` package remains valid
+for Profile P and for Profile G without multi-allelic columns.
+
+If you have a VCF file, `vcf2gds()` reads it once and writes a biallelic GDS
+of SNPs and indels with exactly one ALT. When the VCF also contains sites with
+two or more ALT alleles, the same call can write a multi-allelic GDS. Open the
+biallelic file with `buildLazyGas()`. Open the multi-allelic file with
+`SeqArray::seqOpen()` when Profile G uses those sites. Pass
+`multi_gds_fn` to `buildLazyGas()` so the companion metadata records that path.
+
+```{r eval=FALSE}
+converted <- vcf2gds(
+  vcf_fn = "path/to/input.vcf",
+  out_biallelic = "path/to/input.biallelic.gds",
+  out_multi = "path/to/input.multi.gds"
+)
+lg <- buildLazyGas(
+  gds_fn = converted$biallelic,
+  multi_gds_fn = converted$multi,
+  load_filter = TRUE,
+  overwrite = FALSE
+)
+```
+
 Load a sample GDS file and build a `LazyGas` class object.
 ```{r message=FALSE, results="hide", warning=FALSE}
 gds_fn <- system.file("extdata", "sample.gds", package = "lazyGas")
@@ -115,6 +136,15 @@ If you applied filtering on markers and/or samples using the functions in the
 `r Biocpkg("GBScleanR")` package, please set `load_filter = TRUE` that apply the
 same filters on the given data during building a `LazyGas` class object.
 
+`qcMarkers()` filters markers by GT missingness and MAF. Defaults are
+missing <= 0.2 and MAF >= 0.05. The update stays in the in-memory
+`validMar()` slot. The sample walkthrough below keeps the bundled marker
+set so the later example GDS rebuild uses the same markers as `sample.gds`.
+Apply `qcMarkers()` on your own GDS before the association scan.
+```{r eval=FALSE}
+lg <- qcMarkers(object = lg, missing = 0.2, maf = 0.05)
+```
+
 The setting `overwrite = FALSE` ensures that existing lazyGas outputs in the chosen
 result store are preserved. If `overwrite = TRUE`, those outputs will be removed.
 This setting has no effect when creating a `LazyGas` class object for the first
@@ -123,17 +153,14 @@ time, but it does apply when reloading the GDS file for reanalysis.
 
 ### Where association results are stored
 Genotypes and marker coordinates stay in the GDS file. Since lazyGas v0.5.0,
-association outputs (`scan`, `peakcall`, `recalc`, `candidate`, and related
-metadata) are written to a **companion store** by default, not into a `lazygas/`
-subtree inside the GDS. Choose the backend with `lazygas_store` in
-`buildLazyGas()`:
+association outputs (`scan`, `peakcall`, `recalc`, `candidate`, `gene_scan`,
+`gene_peak`, `gene_candidate`, and related metadata) are written to a
+**companion store**, not into a `lazygas/` subtree inside the GDS.
+`lazygas_store` in `buildLazyGas()` accepts `"parquet"`:
 
 | `lazygas_store` | Location |
 |-----------------|----------|
-| `"parquet"` (default) | `{gds_stem}.lazygas/` (Parquet files and `meta.json`) |
-| `"sqlite"` | `{gds_stem}.lazygas.sqlite` (requires **DBI** and **RSQLite**) |
-| `"gds"` | `lazygas/` subtree inside the GDS file (legacy layout) |
-| `"auto"` | GDS subtree if it already exists; otherwise Parquet companion |
+| `"parquet"` | `{gds_stem}.lazygas/` (Parquet files and `meta.json`) |
 
 For the sample data above, scan results are written under
 `sample.lazygas/scan/` next to `sample.gds` when the default is used.
@@ -162,17 +189,19 @@ snp.id <- getMarID(object = lg)
 # The following values can be NULL: snp.id, snp.rs.id, and snp.allele
 # Either of the following values should be specified at least: genotype, 
 # haplotype, or dosage.
+# Keep chromosome IDs consistent with later GFF annotation.
 create_gds <-  list(genotype = genotype,
                     sample.id = sample.id,
                     snp.id = snp.id,
                     snp.rs.id = NULL,
-                    snp.chromosome = paste0("chr", sprintf("%02d", as.numeric(snp.chromosome))),
+                    snp.chromosome = snp.chromosome,
                     snp.position = snp.position,
                     snp.allele = snp.allele,
                     haplotype = haplotype,
                     dosage = dosage)
-lg <- buildLazyGas(gds_fn = sample_gds, 
-                   create_gds = create_gds)
+lg_matrix <- buildLazyGas(gds_fn = sample_gds,
+                          create_gds = create_gds)
+closeGDS(lg_matrix)
 ```
 <br>
 
@@ -197,6 +226,8 @@ data.frame has abbreviated or ambiguous labeling of phenotype names in the heade
 of the data.frame. The phenotype names provided via the `rename` argument or 
 retrieved from the data.frame header will be used in plots. Renaming is only for 
 the visualization purpose and does not affect the analysis.  
+`assignPheno()` writes the phenotype snapshot to the companion store by default.
+Set `persist = FALSE` to keep the assignment in the current process only.  
 <br><br>
 
 ## Visualizing Phenotype Data
@@ -378,7 +409,9 @@ corresponding genotype term (e.g. per dosage allele). **P-values, FDR, and
 `-log10P` are unchanged** by this rescaling.
 
 For **binary** phenotypes, standardization is skipped; coefficients remain on
-the GLM scale (log-odds).
+the GLM scale (log-odds). For `method = "mlm"`, a binary trait uses the gaston
+logistic mixed-model score test. A continuous trait uses the quantitative Wald
+test. Binary `method = "glm"` and `recalcAssoc()` use logistic regression.
 
 Re-run `scanAssoc()` if you need rescaled coefficients for results saved with
 lazyGas versions before v0.8.0.
@@ -413,7 +446,7 @@ have them—downstream plots such as **`haploPlot()`** use stored coefficients
 when present. Specify `geno_format`, `conv_fun`, and `formula` for later
 pipeline steps. Repeat the call for each phenotype when you have several
 traits.
-```{r}
+```{r eval=FALSE}
 # Example: external p-values and additive coefficients (synthetic demo values)
 n_ext <- nmar(lg)
 ext_p <- runif(n_ext, min = 1e-6, max = 0.5)
@@ -480,8 +513,7 @@ includes only one of the peaks. If the full model is preferred over the reduced
 model at a p-value threshold (the default is 0.05), the two peaks are considered
 independent. Otherwise, the higher peak (the one with the greater -log10(P)
 value) is retained, and the other is removed and recorded as grouped with the 
-higher peak in the `groups` dataset (companion store by default, or the GDS
-`lazygas/recalc/groups/` subtree when `lazygas_store = "gds"`).
+higher peak in the `groups` dataset in the companion store.
   
 <br>
 
@@ -602,11 +634,47 @@ if (have_demo_ann) {
 
 <br>
 
+## Gene tests with Profile G
+Profile P scans markers, calls peaks from marker FDR and marker LD, and lists
+genes that overlap those peak intervals. Profile G tests genes directly.
+`testGeneAssoc()` uses markers whose positions fall inside CDS exons. A gene
+with at most 40 representative markers is tested with unphased string
+haplotypes. A larger gene is tested with principal components of those
+markers. Genome-wide BH is applied to genes with finite p-values.
+
+`callGenePeak()` keeps genes with Gene-FDR <= `alpha` (default 0.05). Genes on
+the same chromosome join one peak when the maximum imputed dosage r^2 among
+their QC-passed CDS markers is >= 0.8. `listGeneCandidate()` lists the member
+genes of each peak, ordered by chromosome, gene start, and `gene_id`.
+
+Kinship and the genome-wide PC1 come from biallelic markers. Set
+`use_multi = TRUE` when a multi-allelic GDS from `vcf2gds()` should contribute
+ALT dosage columns. The bundled `sample.gds` is biallelic, so the demo below
+uses CDS markers from that file.
+
+```{r message=FALSE, warning=FALSE}
+if (have_demo_ann) {
+  testGeneAssoc(object = lg, gff = gff)
+  callGenePeak(object = lg, gff = gff, alpha = 0.05, threshold = 0.8)
+  listGeneCandidate(object = lg, gff = gff)
+  gene_scan <- lazyData(object = lg, dataset = "gene_scan", pheno = "Fruit weight")
+  knitr::kable(gene_scan[, c("gene_id", "n_rep", "test", "p", "FDR")])
+} else {
+  message("Demo annotation files are not installed; skipping Profile G example.")
+}
+```
+
+The same steps can be run with `runLazyGas(object = lg, profile = "G", gff = gff)`.
+External gene p-values can be registered with
+`assignPvalues(..., unit = "gene", gff = gff)` when the `gene_id` values match
+the GFF. The default `runLazyGas()` profile remains P.
+
+<br>
+
 ## Extracting Data
 The phenotype data assigned to a `LazyGas` class object, along with the output
 data generated by functions in the `lazyGas` package, can be retrieved using the 
-`lazyData()` function. The API is the same regardless of `lazygas_store`; only the
-on-disk layout differs (Parquet folder, SQLite file, or GDS subtree).
+`lazyData()` function from the Parquet companion store.
 ```{r}
 pheno <- getPheno(object = lg)
 sapply(pheno, head)

@@ -52,7 +52,7 @@ setMethod("getGenoPerMarker",
                    call. = FALSE)
             }
 
-            n_valid <- sum(validMar(object = object))
+            n_valid <- sum(.valid_mar(object = object))
             if (marker_index > n_valid) {
               stop(
                 "'marker_index' (", marker_index,
@@ -71,8 +71,8 @@ setMethod("getGenoPerMarker",
 
             if (geno_format == "dosage") {
               selection <- list(
-                validSam(object = object),
-                validMar(object = object)
+                .valid_sam(object = object),
+                .valid_mar(object = object)
               )
               selection[[2]][selection[[2]]][-marker_index] <- FALSE
             } else {
@@ -80,8 +80,8 @@ setMethod("getGenoPerMarker",
               obj_desp <- objdesp.gdsn(node = target_node_index)
               selection <- list(
                 rep(TRUE, obj_desp$dim[1]),
-                validSam(object = object),
-                validMar(object = object)
+                .valid_sam(object = object),
+                .valid_mar(object = object)
               )
               selection[[3]][selection[[3]]][-marker_index] <- FALSE
             }
@@ -333,6 +333,8 @@ setMethod("scanAssoc",
               }
             }
 
+            object <- .exclude_multiallelic_markers(object)
+
             # Notify the user of the phenotypes being analyzed
             message("Going to analyze the following phenotypes: \n",
                     paste(object@lazydata$pheno_names, collapse = ", "))
@@ -368,6 +370,9 @@ setMethod("scanAssoc",
               } else {
                 stats::sd(i_pheno_raw, na.rm = TRUE)
               }
+              if (isTRUE(binary)) {
+                i_pheno_raw <- .recode_binary_pheno(i_pheno_raw)
+              }
               i_pheno <- .standardize(val = i_pheno_raw, binary = binary)
 
               # Perform regression analysis and store results
@@ -394,7 +399,8 @@ setMethod("scanAssoc",
                                    null_formula = null_formula,
                                    fixed_effect = fixed_effect,
                                    conv_fun = conv_fun,
-                                   geno_format = geno_format)
+                                   geno_format = geno_format,
+                                   method = method)
           }
 )
 
@@ -517,21 +523,32 @@ setMethod("scanAssoc",
     fam <- data.frame(famid = sample_id, id = sample_id, father = 0, mother = 0,
                       sex = 0, pheno = i_pheno)
     bim <- data.frame(chr = chr, id = snp_id, dist = 0,
-                      pos = pos, A1 = sub(",.+", "", allele),
-                      A2 = sub(".+,", "", allele))
+                      pos = pos, A1 = .allele_ref(allele),
+                      A2 = .allele_alt(allele))
     bed_mat <- as.bed.matrix(x = gen, fam = fam, bim = bim)
     k <- GRM(x = bed_mat)
     if(is.null(fixed_effect)){
       fixed_effect <- matrix(1, nrow(bed_mat))
     }
-    p_values <- association.test(x = bed_mat, Y = i_pheno, X = fixed_effect,
+    if (isTRUE(binary)) {
+      tested <- association.test(x = bed_mat, Y = i_pheno, X = fixed_effect,
+                                 K = k, p = 2,
+                                 eigenK = eigen(k), test = "score",
+                                 method = "lmm", response = "binary")
+      p_values <- cbind(P.model = tested$p,
+                        P.add = tested$p,
+                        Coef.add = tested$score,
+                        PVE = NA_real_)
+    } else {
+      tested <- association.test(x = bed_mat, Y = i_pheno, X = fixed_effect,
                                  K = k, p = 2,
                                  eigenK = eigen(k), test = "wald",
                                  method = "lmm", response = "quantitative")
-    p_values <- cbind(P.model = p_values$p,
-                      P.add = p_values$p,
-                      Coef.add = p_values$beta,
-                      PVE = p_values$h2)
+      p_values <- cbind(P.model = tested$p,
+                        P.add = tested$p,
+                        Coef.add = tested$beta,
+                        PVE = tested$h2)
+    }
   }
 
 
@@ -554,14 +571,14 @@ setMethod("scanAssoc",
 ## Sub-function to set selection criteria based on the genotype format
 .set_selection_criteria_for_scan <- function(object, geno_format, target_node_index) {
   if(geno_format == "dosage"){
-    selection <- list(validSam(object = object),
-                      validMar(object = object))
+    selection <- list(.valid_sam(object = object),
+                      .valid_mar(object = object))
 
   } else {
     obj_desp <- objdesp.gdsn(node = target_node_index)
     selection <- list(rep(TRUE, obj_desp$dim[1]),
-                      validSam(object = object),
-                      validMar(object = object))
+                      .valid_sam(object = object),
+                      .valid_mar(object = object))
   }
   return(selection)
 }
@@ -573,7 +590,8 @@ setMethod("scanAssoc",
                                    null_formula,
                                    fixed_effect,
                                    conv_fun,
-                                   geno_format) {
+                                   geno_format,
+                                   method = NULL) {
   .store_write_scan_meta(
     object = object,
     kruskal = kruskal,
@@ -581,7 +599,8 @@ setMethod("scanAssoc",
     null_formula = null_formula,
     fixed_effect = fixed_effect,
     conv_fun = conv_fun,
-    geno_format = geno_format
+    geno_format = geno_format,
+    method = method
   )
 }
 

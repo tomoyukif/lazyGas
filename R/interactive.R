@@ -59,7 +59,36 @@ makeInteractiveSummary <- function(object, pheno,
     several.ok = TRUE
   )
 
-  tag_list <- tagList(div(h1(pheno), style = "text-align:center"))
+  profile_label <- "P"
+  gene_fdr <- NULL
+  meta <- tryCatch(.store_read_meta(object), error = function(e) list())
+  if (!is.null(meta$profile)) {
+    profile_label <- as.character(meta$profile)[[1L]]
+  }
+  if (identical(profile_label, "G")) {
+    gene_tbl <- tryCatch(
+      lazyData(object = object, dataset = "gene_scan", pheno = pheno),
+      error = function(e) NULL
+    )
+    if (!is.null(gene_tbl) && "FDR" %in% names(gene_tbl)) {
+      gene_fdr <- gene_tbl
+    }
+  }
+  tag_list <- tagList(
+    div(h1(pheno), style = "text-align:center"),
+    div(p(paste("Profile", profile_label)), style = "text-align:center;color:#555;")
+  )
+  if (!is.null(gene_fdr)) {
+    show <- gene_fdr[is.finite(gene_fdr$FDR), c("gene_id", "p", "FDR", "n_rep", "test", "p_source"), drop = FALSE]
+    tag_list <- tagList(
+      tag_list,
+      div(h1("Gene-FDR"), style = "text-align:center"),
+      div(
+        reactable(show, sortable = TRUE, defaultPageSize = 10L),
+        style = "margin:auto;width:90vw;"
+      )
+    )
+  }
 
   plot_pheno <- plotPheno(object = object, pheno = pheno, xlab = pheno, boxplot = FALSE)
   plot_pheno <- ggplotly(plot_pheno)
@@ -285,10 +314,19 @@ makeInteractiveSummary <- function(object, pheno,
   want_score <- "score" %in% what
   if (want_candidate || want_score) {
     candidate <- NULL
+    candidate_status <- NULL
     if (want_candidate) {
-      candidate <- lazyData(object = object, dataset = "candidate", pheno = pheno)
-      if (length(candidate) == 0L) {
+      candidate_exists <- .store_dataset_exists(object, "candidate", pheno)
+      candidate <- if (candidate_exists) {
+        lazyData(object = object, dataset = "candidate", pheno = pheno)
+      } else {
+        NULL
+      }
+      if (!candidate_exists) {
+        candidate_status <- "Candidate listing did not finish, or the candidate result is missing."
+      } else if (is.null(candidate) || nrow(candidate) == 0L) {
         candidate <- NULL
+        candidate_status <- "Candidate listing finished and found no candidate genes."
       }
     }
     score <- NULL
@@ -313,6 +351,14 @@ makeInteractiveSummary <- function(object, pheno,
     } else if (want_score && !is.null(score)) {
       table_df <- score
       section_title <- "Score list"
+    }
+
+    if (want_candidate && is.null(table_df) && !is.null(candidate_status)) {
+      tag_list <- tagList(
+        tag_list,
+        div(h1("Candidate list"), style = "text-align:center"),
+        div(p(candidate_status), style = "text-align:center;color:#555;")
+      )
     }
 
     if (!is.null(table_df)) {

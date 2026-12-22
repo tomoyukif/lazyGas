@@ -14,8 +14,7 @@ The filtered object.
 }
 \description{
 Applies INFO filters, depth via \code{countRead}/\code{setMarFilter}, then
-missing / MAF using VCF INFO \code{AN}/\code{AF} (equivalent thresholds to
-\code{setMarFilter(missing = 0.2, maf = 0.05)}). \code{countGenotype()} is
-avoided because it segfaults on this ~17M-variant GDS.
+missing / MAF from GT / dosage (missing <= 0.2, MAF >= 0.05).
+\code{countGenotype()} is avoided because it segfaults on this ~17M-variant GDS.
 }
 \keyword{internal}

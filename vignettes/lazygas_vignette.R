@@ -1,5 +1,6 @@
 ## ----message=FALSE, results="hide", warning=FALSE-----------------------------
 library(lazyGas)
+have_demo_ann <- FALSE
 
 
 ## ----message=FALSE, results="hide", warning=FALSE-----------------------------
@@ -27,17 +28,19 @@ snp.id <- getMarID(object = lg)
 # The following values can be NULL: snp.id, snp.rs.id, and snp.allele
 # Either of the following values should be specified at least: genotype, 
 # haplotype, or dosage.
+# Keep chromosome IDs consistent with later GFF annotation.
 create_gds <-  list(genotype = genotype,
                     sample.id = sample.id,
                     snp.id = snp.id,
                     snp.rs.id = NULL,
-                    snp.chromosome = paste0("chr", sprintf("%02d", as.numeric(snp.chromosome))),
+                    snp.chromosome = snp.chromosome,
                     snp.position = snp.position,
                     snp.allele = snp.allele,
                     haplotype = haplotype,
                     dosage = dosage)
-lg <- buildLazyGas(gds_fn = sample_gds, 
-                   create_gds = create_gds)
+lg_matrix <- buildLazyGas(gds_fn = sample_gds,
+                          create_gds = create_gds)
+closeGDS(lg_matrix)
 
 
 ## -----------------------------------------------------------------------------
@@ -127,29 +130,6 @@ formula <- "add + dom"
 conv_fun
 
 
-## ----eval=FALSE---------------------------------------------------------------
-# # Do not run.
-# conv_fun <- function(g){
-#   hap1 <- colSums(g == 1)
-#   hap2 <- colSums(g == 2)
-#   hap3 <- colSums(g == 3)
-#   hap4 <- colSums(g == 4)
-#   hap1_hap2 <- as.numeric(hap1 == 1 & hap2 == 1)
-#   hap1_hap3 <- as.numeric(hap1 == 1 & hap3 == 1)
-#   hap1_hap4 <- as.numeric(hap1 == 1 & hap4 == 1)
-#   hap2_hap3 <- as.numeric(hap2 == 1 & hap3 == 1)
-#   hap2_hap4 <- as.numeric(hap2 == 1 & hap4 == 1)
-#   hap3_hap4 <- as.numeric(hap3 == 1 & hap4 == 1)
-#   out <- data.frame(hap2 = hap2, hap3 = hap3, hap4 = hap4,
-#                     hap1_hap2 = hap1_hap2, hap1_hap3 = hap1_hap3,
-#                     hap1_hap4 = hap1_hap4, hap2_hap3 = hap2_hap3,
-#                     hap2_hap4 = hap2_hap4, hap3_hap4 = hap3_hap4)
-#   return(out)
-# }
-# formula <- paste0("hap2 + hap3 + hap4 + hap1_hap2 + hap1_hap3",
-#                   " + hap1_hap4 + hap2_hap3 + hap2_hap4 + hap3_hap4")
-
-
 ## -----------------------------------------------------------------------------
 scanAssoc(object = lg,
           formula = formula,
@@ -157,19 +137,11 @@ scanAssoc(object = lg,
           geno_format = "dosage")
 
 
-## ----eval = FALSE-------------------------------------------------------------
-# scanAssoc(object = lg,
-#           geno_format = "genotype",
-#           method = "mlm")
-
-
 ## -----------------------------------------------------------------------------
-# As an example, extract p values from the LazyGas object and assign them to the object again.
 scan <- lazyData(object = lg, dataset = "scan", pheno = "Fruit weight")
-lg <- assignPvalues(object = lg, pheno_name = "Fruit weight", 
-                    p_values = scan$P.model, 
-                    geno_format = "dosage", conv_fun = conv_fun, 
-                    formula = formula)
+if ("Coef.add" %in% names(scan)) {
+  knitr::kable(scan[which.max(scan$negLog10P), c("variant_ID", "negLog10P", "Coef.add", "Coef.dom")])
+}
 
 
 ## -----------------------------------------------------------------------------
@@ -225,21 +197,6 @@ for(i in seq_along(pheno$pheno_names)){
 }
 
 
-## ----eval=FALSE---------------------------------------------------------------
-# # Do not run.
-# gff_fn <- "path/to/gff/gene_annotation.gff"
-# gff <- rtracklayer::import.gff(gff_fn)
-# 
-# snpeff_fn <- "path/to/SnpEff/output/variants.snpeff.vcf"
-# gds_fn <- sub("\\.vcf", ".gds", snpeff_fn)
-# snpeff2gds(vcf_fn = snpeff_fn, out_fn = gds_fn)
-# snpeff_gds <- open_snpeff(gds_fn = gds_fn)
-# 
-# ann <- read.csv("path/to/gene_annotation.csv")
-# names(ann)[1] <- "Gene_ID"
-# listCandidate(object = lg, gff = gff, snpeff = snpeff_gds, ann = ann, recalc = TRUE)
-
-
 ## ----message=FALSE, warning=FALSE---------------------------------------------
 gff_fn <- system.file("extdata", "demo_annotation.gff", package = "lazyGas")
 vcf_fn <- system.file("extdata", "demo_snpeff.vcf", package = "lazyGas")
@@ -268,6 +225,18 @@ if (have_demo_ann) {
 }
 
 
+## ----message=FALSE, warning=FALSE---------------------------------------------
+if (have_demo_ann) {
+  testGeneAssoc(object = lg, gff = gff)
+  callGenePeak(object = lg, gff = gff, alpha = 0.05, threshold = 0.8)
+  listGeneCandidate(object = lg, gff = gff)
+  gene_scan <- lazyData(object = lg, dataset = "gene_scan", pheno = "Fruit weight")
+  knitr::kable(gene_scan[, c("gene_id", "n_rep", "test", "p", "FDR")])
+} else {
+  message("Demo annotation files are not installed; skipping Profile G example.")
+}
+
+
 ## -----------------------------------------------------------------------------
 pheno <- getPheno(object = lg)
 sapply(pheno, head)
@@ -293,43 +262,40 @@ groups <- lazyData(object = lg, dataset = "groups", pheno = pheno$pheno_names[1]
 head(groups)
 
 
+## ----eval=have_demo_ann-------------------------------------------------------
+head(candidate)
 
 
+## ----eval=have_demo_ann-------------------------------------------------------
+snpeff_tab <- lazyData(object = lg, dataset = "snpeff", pheno = "Fruit weight")
+head(snpeff_tab[, c("Gene_ID", "Chr", "Pos", "Annotation", "Annotation_Impact")])
 
 
+## ----eval=have_demo_ann, fig.width=9, fig.height=4----------------------------
+demo_gene <- candidate$Gene_ID[1]
+vdata <- getVariantViewerData(
+  object = lg,
+  gene_id = demo_gene,
+  gff = gff,
+  pheno = "Fruit weight",
+  snpeff = snpeff_gds,
+  ann = ann,
+  recalc = TRUE
+)
+plotVariantViewer(vdata)
 
 
+## ----eval=have_demo_ann, fig.width=9, fig.height=4----------------------------
+plotVariantViewer(
+  object = lg,
+  gene_id = demo_gene,
+  gff = gff,
+  pheno = "Fruit weight",
+  snpeff = snpeff_gds,
+  ann = ann,
+  recalc = TRUE
+)
 
-
-## ----eval=FALSE---------------------------------------------------------------
-# makeInteractiveSummary(
-#   object = lg,
-#   pheno = "Fruit weight",
-#   out_fn = "sample_summary.html",
-#   what = c("scan", "scan_png", "peakcall", "recalc", "groups", "candidate")
-# )
-
-
-## ----eval=FALSE---------------------------------------------------------------
-# makeInteractiveDashboard(
-#   object = lg,
-#   pheno = "Fruit weight",
-#   gff = gff,
-#   out_fn = "lazygas_dashboard.html",
-#   snpeff = snpeff_gds,
-#   ann = ann,
-#   recalc = TRUE,
-#   what = c("scan_png", "peakcall", "recalc", "candidate")
-# )
-
-
-## ----eval=FALSE---------------------------------------------------------------
-# runDashboardDemo(out_dir = "demo_output")
-# # Opens: demo_output/lazygas_dashboard.html
-
-
-## Rscript inst/demo/run_dashboard_demo.R demo_output
 
 ## -----------------------------------------------------------------------------
 sessionInfo()
-

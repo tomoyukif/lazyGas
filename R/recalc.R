@@ -30,6 +30,8 @@ setGeneric("recalcAssoc", function(object,
                                    refine_position = FALSE,
                                    grouping_threshold = 0.05,
                                    group_retain_fold = 2,
+                                   pheno = NULL,
+                                   skip_done = FALSE,
                                    ...)
   standardGeneric("recalcAssoc"))
 
@@ -41,7 +43,8 @@ setGeneric("recalcAssoc", function(object,
 setMethod("recalcAssoc",
           "LazyGas",
           function(object, n_threads, refine_position, grouping_threshold,
-                   group_retain_fold){
+                   group_retain_fold, pheno = NULL, skip_done = FALSE){
+            pheno_sel <- pheno
             if (!.store_section_exists(object, "peakcall")) {
               stop("No peakcall data in the input LazyGas object.\n",
                    "Run callPeakBlock() to call peaks.")
@@ -64,8 +67,11 @@ setMethod("recalcAssoc",
 
             pheno <- getPheno(object = object)
 
-            for(i in seq_along(pheno$pheno_names)){
-              pheno_name <- pheno$pheno_names[i]
+            for (pheno_name in .resolve_pheno_names(object, pheno_sel)) {
+              if (isTRUE(skip_done) && .store_is_done(object, "recalc", pheno_name)) {
+                next
+              }
+              i <- match(pheno_name, pheno$pheno_names)
               dokruskal <- pheno_name %in% kruskal
 
               if (dokruskal) {
@@ -84,6 +90,7 @@ setMethod("recalcAssoc",
               }
 
               .finalize_gdsn_recalc(object = object, pheno_name = pheno_name)
+              .store_mark_done(object, "recalc", pheno_name)
             }
           }
 )
@@ -852,7 +859,7 @@ setMethod("recalcAssoc",
   snp_id <- getMarID(object = object, valid = FALSE)
 
   if (geno_format == "dosage"){
-    selection <- list(validSam(object = object),
+    selection <- list(.valid_sam(object = object),
                       snp_id %in% peak_variant_id)
     node <- "annotation/format/EDS/data"
     is_categorical <- FALSE
@@ -874,7 +881,7 @@ setMethod("recalcAssoc",
     # Set selection criteria for haplotype data
     obj_desp <- objdesp.gdsn(node = index.gdsn(node = object, path = node))
     selection <- list(rep(TRUE, obj_desp$dim[1]),
-                      validSam(object = object),
+                      .valid_sam(object = object),
                       snp_id %in% peak_variant_id)
   }
 

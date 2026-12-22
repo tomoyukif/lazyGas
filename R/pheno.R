@@ -9,12 +9,12 @@
 #'
 #' @export
 #'
-setGeneric("assignPheno", function(object, pheno, rename = NULL, ...)
+setGeneric("assignPheno", function(object, pheno, rename = NULL, persist = TRUE, ...)
   standardGeneric("assignPheno"))
 
 setMethod("assignPheno",
           "LazyGas",
-          function(object, pheno, rename){
+          function(object, pheno, rename, persist = TRUE){
             # Prefer id/ID; otherwise accept sample_id (snapshot / exports)
             sampleID_pheno_index <- grep("^ID$|^id$", colnames(pheno))
             if (length(sampleID_pheno_index) == 0L) {
@@ -85,7 +85,9 @@ setMethod("assignPheno",
             object@lazydata$pheno_type <- pheno_type
             object@lazydata$pheno_names <- colnames(pheno)
 
-            .store_save_pheno_snapshot(object)
+            if (isTRUE(persist)) {
+              .store_save_pheno_snapshot(object)
+            }
 
             return(object)
           }
@@ -464,6 +466,9 @@ setMethod("show",
 #' @param geno_format Genotype format metadata for downstream steps.
 #' @param conv_fun,formula,null_formula,kruskal Scan metadata recorded for
 #'   peak calling and recalculation.
+#' @param unit \code{"marker"} keeps the current marker scan registration.
+#'   \code{"gene"} registers Profile G gene p-values.
+#' @param gff GFF used to check gene IDs when \code{unit = "gene"}.
 #' @param ... Unused.
 #'
 #' @return The updated \code{LazyGas} object (invisibly).
@@ -479,7 +484,10 @@ setGeneric("assignPvalues", function(object, pheno_name, p_values,
                                      conv_fun = NULL,
                                      formula = "phe ~ add",
                                      null_formula = NULL,
-                                     kruskal = NULL, ...)
+                                     kruskal = NULL,
+                                     unit = c("marker", "gene"),
+                                     gff = NULL,
+                                     ...)
   standardGeneric("assignPvalues"))
 
 .assignpvalues_as_matrix <- function(x, n_markers, label = "p_values") {
@@ -615,7 +623,13 @@ setMethod("assignPvalues",
                    formula = "phe ~ add",
                    null_formula = NULL,
                    kruskal = NULL,
+                   unit = c("marker", "gene"),
+                   gff = NULL,
                    ...) {
+            unit <- match.arg(unit)
+            if (identical(unit, "gene")) {
+              return(.assign_gene_pvalues(object, pheno_name, p_values, gff))
+            }
             geno_format <- match.arg(
               arg = geno_format,
               choices = c("genotype", "dosage", "haplotype")
