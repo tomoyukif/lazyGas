@@ -58,6 +58,7 @@ NULL
   dir.create(file.path(path, "qc"), recursive = TRUE, showWarnings = FALSE)
   dir.create(file.path(path, "multitrait"), recursive = TRUE, showWarnings = FALSE)
   dir.create(file.path(path, "conditional"), recursive = TRUE, showWarnings = FALSE)
+  dir.create(file.path(path, "compare"), recursive = TRUE, showWarnings = FALSE)
   dir.create(file.path(path, "credible_set"), recursive = TRUE, showWarnings = FALSE)
   dir.create(file.path(path, "fine_mapping"), recursive = TRUE, showWarnings = FALSE)
   dir.create(file.path(path, "pipeline"), recursive = TRUE, showWarnings = FALSE)
@@ -112,6 +113,15 @@ NULL
   gsub("[^A-Za-z0-9._-]", "_", x)
 }
 
+## Write JSON via a per-process temp file + rename so concurrent readers
+## (parallel shards on one companion) never see a half-written file.
+.write_json_atomic <- function(x, path, ...) {
+  tmp <- paste0(path, ".tmp.", Sys.getpid())
+  jsonlite::write_json(x, path = tmp, ...)
+  file.rename(tmp, path)
+  invisible(path)
+}
+
 .store_read_meta <- function(object) {
   if (.store_is_gds(object)) {
     return(.store_read_meta_gds(object))
@@ -120,7 +130,14 @@ NULL
   if (!file.exists(meta_path)) {
     return(list(lazygas_schema_version = 1L))
   }
-  meta <- jsonlite::fromJSON(txt = meta_path, simplifyVector = TRUE)
+  meta <- NULL
+  for (k in 1:5) {
+    meta <- tryCatch(jsonlite::fromJSON(txt = meta_path, simplifyVector = TRUE),
+                     error = function(e) NULL)
+    if (!is.null(meta)) break
+    Sys.sleep(1)
+  }
+  if (is.null(meta)) meta <- jsonlite::fromJSON(txt = meta_path, simplifyVector = TRUE)
   if (is.null(meta$lazygas_schema_version)) {
     meta$lazygas_schema_version <- 1L
   }
@@ -135,7 +152,7 @@ NULL
     meta$lazygas_schema_version <- 1L
   }
   meta_path <- .store_meta_path(object)
-  jsonlite::write_json(meta, path = meta_path, auto_unbox = TRUE, pretty = TRUE)
+  .write_json_atomic(meta, meta_path, auto_unbox = TRUE, pretty = TRUE)
   invisible(NULL)
 }
 
@@ -632,6 +649,47 @@ NULL
   .store_table_exists(object, .store_table_path(object, section, kind, pheno_name))
 }
 
+## Canonical empty/full groups schema for parquet companions.
+.store_recalc_groups_col_names_default <- function() {
+  c(
+    "peak_ID", "variant_ID", "FDR", "negLog10P",
+    "grouped_with", "full_vs_reduce_pvalue"
+  )
+}
+
+.store_recalc_groups_empty_df <- function(col_names = NULL) {
+  cols <- col_names
+  if (is.null(cols) || !length(cols)) {
+    cols <- .store_recalc_groups_col_names_default()
+  }
+  out <- as.data.frame(
+    lapply(cols, function(nm) {
+      if (nm %in% c("peak_ID", "grouped_with")) {
+        integer()
+      } else if (nm %in% c("FDR", "negLog10P", "full_vs_reduce_pvalue")) {
+        numeric()
+      } else {
+        character()
+      }
+    }),
+    stringsAsFactors = FALSE
+  )
+  names(out) <- cols
+  out
+}
+
+## Apply companion meta colnames only when length matches ncol(df).
+## Heterogeneous per-pheno schemas (empty stub vs full groups) must not crash.
+.store_apply_meta_colnames <- function(df, col_names) {
+  if (is.null(df) || is.null(col_names)) {
+    return(df)
+  }
+  if (length(col_names) == ncol(df)) {
+    colnames(df) <- col_names
+  }
+  df
+}
+
 .store_write_recalc <- function(object, pheno_name, peaks, blocks, groups) {
   if (.store_is_gds(object)) {
     return(invisible(NULL))
@@ -641,7 +699,13 @@ NULL
   .store_write_peaks_df(object, "recalc", pheno_name, "blocks", blocks)
   path <- .store_table_path(object, "recalc", "groups", pheno_name)
   .store_write_table(object, groups, path)
-  meta$recalc_groups_col_names <- names(groups)
+  ## Keep the widest groups schema in meta; do not shrink when writing
+  ## empty/partial tables (2-col stubs or 5-col rows missing a p-value).
+  gnames <- names(groups)
+  if (is.null(meta$recalc_groups_col_names) ||
+      length(gnames) >= length(meta$recalc_groups_col_names)) {
+    meta$recalc_groups_col_names <- gnames
+  }
   .store_write_meta(object, meta)
   invisible(NULL)
 }
@@ -666,13 +730,15 @@ NULL
     return(invisible(NULL))
   }
   .store_write_empty_peak_tables(object, "recalc", pheno_name)
-  empty_groups <- data.frame(
-    peak_ID = integer(),
-    variant_ID = character(),
-    stringsAsFactors = FALSE
-  )
+  meta <- .store_read_meta(object)
+  empty_groups <- .store_recalc_groups_empty_df(meta$recalc_groups_col_names)
   path <- .store_table_path(object, "recalc", "groups", pheno_name)
   .store_write_table(object, empty_groups, path)
+  if (is.null(meta$recalc_groups_col_names) ||
+      length(names(empty_groups)) >= length(meta$recalc_groups_col_names)) {
+    meta$recalc_groups_col_names <- names(empty_groups)
+    .store_write_meta(object, meta)
+  }
   invisible(NULL)
 }
 
@@ -968,19 +1034,18 @@ NULL
       return(NULL)
     }
     meta <- .store_read_meta(object)
-    colnames(df) <- meta$recalc_groups_col_names
+    df <- .store_apply_meta_colnames(df, meta$recalc_groups_col_names)
     return(df)
   }
   if (dataset == "candidate") {
     path <- .store_table_path(object, "candidate", "candidate", pheno_name)
     df <- .store_read_table(object, path)
-    if (is.null(df)) {
+    # Empty 0x0 parquet (no peaks/candidates) must not get colnames assigned.
+    if (is.null(df) || nrow(df) == 0L || ncol(df) == 0L) {
       return(NULL)
     }
     meta <- .store_read_meta(object)
-    if (!is.null(meta$candidate_col_names)) {
-      colnames(df) <- meta$candidate_col_names
-    }
+    df <- .store_apply_meta_colnames(df, meta$candidate_col_names)
     return(df)
   }
   if (dataset == "snpeff") {
@@ -990,9 +1055,7 @@ NULL
       return(NULL)
     }
     meta <- .store_read_meta(object)
-    if (!is.null(meta$snpeff_col_names)) {
-      colnames(df) <- meta$snpeff_col_names
-    }
+    df <- .store_apply_meta_colnames(df, meta$snpeff_col_names)
     return(df)
   }
   NULL
@@ -1277,7 +1340,7 @@ NULL
     updated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
     inputs = inputs
   )
-  jsonlite::write_json(man, path, auto_unbox = TRUE, pretty = TRUE, null = "null")
+  .write_json_atomic(man, path, auto_unbox = TRUE, pretty = TRUE, null = "null")
   invisible(path)
 }
 

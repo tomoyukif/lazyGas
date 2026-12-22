@@ -5,6 +5,36 @@ the release or documentation update for that version.
 
 ---
 
+## Changes in version 0.11.2 (2026-12-03) — groups parquet colnames safety
+
+### Companion store / interactive reports
++ Fix crash in `makeInteractiveSummary()` / `lazyData(..., dataset = "groups")`
+  when per-phenotype `recalc/groups_*.parquet` tables do not share one column
+  width with companion `meta$recalc_groups_col_names` (e.g. 5-column rows vs
+  6-name meta, or empty stubs). Previously `colnames<-` raised
+  `'names' attribute [n] must be the same length as the vector [m]`.
++ Apply meta colnames only when `length(col_names) == ncol(df)` (same rule as
+  candidate tables); also harden `snpeff` reads the same way.
++ Do not shrink global `recalc_groups_col_names` when writing narrower groups
+  tables. Empty recalc groups now use the full canonical six-column schema.
+
+---
+
+## Changes in version 0.11.1 (2026-12-02) — compareAssoc sensitivity
+
+### compareAssoc
++ Add **`compareAssoc()`** to retest peak **lead markers only** with
+  single-marker engines (`glm`, gaston `mlm`, optional `rrBLUP`) after
+  `callPeakBlock()` / `recalcAssoc()`.
++ Primary scan p-values (including external GEMMA via `assignPvalues()`) are
+  joined as `P_primary`; genome-wide kinship is shared by `mlm` and `rrBLUP`.
++ Results are returned as a comparison table and optionally stored under
+  companion `compare/`; retrieve with `lazyData(..., dataset = "compare")`.
++ FarmCPU / BLINK / MLMM are intentionally out of scope (use `recalcAssoc` /
+  `conditionalAssoc` for conditional peak structure).
+
+---
+
 ## Changes in version 0.11.0 (2026-10-23) — LLM required on agentic
 
 ### LLM entry contract

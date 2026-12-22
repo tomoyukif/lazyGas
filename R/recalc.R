@@ -783,16 +783,25 @@ setMethod("recalcAssoc",
                          geno_format = geno_format,
                          collapse = FALSE)
 
-  if(geno_format == "haplotype"){
-    if(length(dim(geno)) == 3){
-      geno[, , order(peak_variant_id)] <- geno
+  if (is.null(dim(geno))) {
+    geno <- matrix(data = geno, ncol = 1L)
+  } else if (geno_format == "haplotype" && length(dim(geno)) == 3) {
+    geno[, , order(peak_variant_id)] <- geno
+  } else if (length(dim(geno)) == 2) {
+    if (ncol(geno) != length(peak_variant_id) &&
+        nrow(geno) == length(peak_variant_id)) {
+      geno <- t(geno)
     }
-
-  } else if(length(dim(geno)) == 2) {
+    if (ncol(geno) != length(peak_variant_id)) {
+      stop(
+        "Peak genotype ncol (", ncol(geno), ") != n peaks (",
+        length(peak_variant_id), ") for ", pheno_name,
+        call. = FALSE
+      )
+    }
     geno[, order(peak_variant_id)] <- geno
-
   } else {
-    geno <- matrix(data = geno, ncol = 1)
+    geno <- matrix(data = geno, ncol = 1L)
   }
 
   if(geno_format == "haplotype"){
@@ -1082,13 +1091,25 @@ setMethod("recalcAssoc",
 
   peak_obj$peak_variant_id <- peak_variant_id
 
-  if(peak_obj$geno_format == "haplotype"){
-    if(length(dim(geno)) == 3){
-      geno[, , order(peak_variant_id)] <- geno
+  if (is.null(dim(geno))) {
+    geno <- matrix(data = geno, ncol = 1L)
+  } else if (peak_obj$geno_format == "haplotype" && length(dim(geno)) == 3) {
+    geno[, , order(peak_variant_id)] <- geno
+  } else if (length(dim(geno)) == 2) {
+    if (ncol(geno) != length(peak_variant_id) &&
+        nrow(geno) == length(peak_variant_id)) {
+      geno <- t(geno)
     }
-
-  } else {
+    if (ncol(geno) != length(peak_variant_id)) {
+      stop(
+        "Peak genotype ncol (", ncol(geno), ") != n peaks (",
+        length(peak_variant_id), ") during remake_peakobj",
+        call. = FALSE
+      )
+    }
     geno[, order(peak_variant_id)] <- geno
+  } else {
+    geno <- matrix(data = geno, ncol = 1L)
   }
 
   peak_obj$geno <- geno

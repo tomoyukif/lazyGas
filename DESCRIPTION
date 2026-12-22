@@ -1,8 +1,8 @@
 Package: lazyGas
 Type: Package
 Title: Lazies' genetic association study (lazyGas): genetic association study pipeline for lazy guys
-Version: 0.11.0
-Date: 2026-10-23
+Version: 0.11.2
+Date: 2026-12-03
 Authors@R: person("Tomoyuki", "Furuta", 
            email = "f.tomoyuki@okayama-u.ac.jp",
            role = c("aut", "cre"),
@@ -19,7 +19,7 @@ Imports: stats, utils, methods, parallel, ggplot2, gdsfmt, GenomeInfoDb, Genomic
   IRanges, S4Vectors, SNPRelate, SeqArray, cowplot, dplyr, parameters, rtracklayer, vcfR,
   arrow, jsonlite, gaston, plotly, htmltools, reactable, BiocGenerics
 Suggests: DBI, RSQLite, testthat, BiocStyle, knitr, rmarkdown, base64enc,
-  shiny, httr2, curl, rentrez, processx, yaml, readxl, DT
+  shiny, httr2, curl, rentrez, processx, yaml, readxl, DT, rrBLUP
 SystemRequirements: GNU make, C++11
 VignetteBuilder: knitr
 Roxygen: list(markdown = TRUE)
@@ -50,6 +50,7 @@ Collate:
     'qc.R'
     'multitrait.R'
     'conditional.R'
+    'compare-assoc.R'
     'llm-report-b2.R'
     'llm-local.R'
     'llm-report-e0.R'

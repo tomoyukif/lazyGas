@@ -4,11 +4,12 @@
 #' @param dataset The dataset to retrieve. One of `"scan"`, `"peakcall"`,
 #'   `"recalc"`, `"groups"`, `"candidate"`, `"snpeff"`, `"simple_candidate"`,
 #'   `"gene_protein_map"`, `"qc"`, `"multitrait"`, `"conditional"`,
-#'   `"credible_set"`, `"fine_mapping"`, `"pipeline"`, `"phenotype_rank"`,
-#'   or `"phenotype_query"`.
+#'   `"compare"`, `"credible_set"`, `"fine_mapping"`, `"pipeline"`,
+#'   `"phenotype_rank"`, or `"phenotype_query"`.
 #' @param pheno The phenotype to retrieve.
 #' @param kind Table kind for section datasets (e.g. `"summary"`, `"peak_1"`,
-#'   or a phenotype-rank query id such as `"rank_pq_..."`).
+#'   `"leads"` for compare, or a phenotype-rank query id such as
+#'   `"rank_pq_..."`).
 #' @param ... Additional arguments.
 #'
 #' @return The requested data from the LazyGas object.
@@ -17,7 +18,8 @@
 setGeneric("lazyData", function(object,
                                 dataset = c("scan", "peakcall", "recalc", "groups", "candidate", "snpeff",
                                             "simple_candidate", "gene_protein_map",
-                                            "qc", "multitrait", "conditional", "credible_set", "fine_mapping",
+                                            "qc", "multitrait", "conditional", "compare",
+                                            "credible_set", "fine_mapping",
                                             "pipeline", "phenotype_rank", "phenotype_query"),
                                 pheno,
                                 kind = NULL,
@@ -36,7 +38,8 @@ setMethod("lazyData",
               arg = dataset,
               choices = c("scan", "peakcall", "recalc", "groups", "candidate", "snpeff",
                           "simple_candidate", "gene_protein_map",
-                          "qc", "multitrait", "conditional", "credible_set", "fine_mapping",
+                          "qc", "multitrait", "conditional", "compare",
+                          "credible_set", "fine_mapping",
                           "pipeline", "phenotype_rank", "phenotype_query")
             )
             if (identical(dataset, "gene_protein_map")) {
@@ -75,10 +78,16 @@ setMethod("lazyData",
             if (dataset == "pipeline") {
               return(.store_read_section_df(object, "pipeline", "history", pheno_name = NULL))
             }
-            if (dataset %in% c("conditional", "credible_set", "fine_mapping")) {
+            if (dataset %in% c("conditional", "compare", "credible_set", "fine_mapping")) {
               pheno_name <- .determine_phenotype_name(object = object, pheno = pheno)
               if (is.null(kind)) {
-                default_kind <- if (dataset == "fine_mapping") "summary" else NULL
+                default_kind <- if (dataset == "fine_mapping") {
+                  "summary"
+                } else if (dataset == "compare") {
+                  "leads"
+                } else {
+                  NULL
+                }
                 if (is.null(default_kind)) {
                   stop("kind is required for dataset '", dataset, "' (e.g. 'peak_1').",
                        call. = FALSE)

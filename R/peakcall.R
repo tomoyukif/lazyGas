@@ -398,7 +398,9 @@ setMethod("callPeakBlock",
     return(out)
   }
   if (length(d) == 2L) {
-    return(matrix(colSums(out, na.rm = TRUE), nrow = 1L))
+    # gdsfmt drops size-1 marker dim → alleles x samples for a single marker.
+    # Match the 3D path orientation: samples x markers.
+    return(matrix(colSums(out, na.rm = TRUE), ncol = 1L))
   }
   if (length(d) == 3L) {
     # alleles x samples x markers → samples x markers (same as apply(..., sum, na.rm=TRUE))

@@ -3,7 +3,8 @@
 `lazyGas` is an R package for genetic association studies (GWAS/QTL mapping). It
 loads genotypes from GDS files (via [GBScleanR](https://github.com/tomoyukif/GBScleanR)),
 stores association outputs in a companion Parquet dataset, and provides peak
-calling, candidate-gene listing, variant visualization, interactive HTML reports,
+calling, candidate-gene listing, lead-marker sensitivity comparison
+(`compareAssoc()`), variant visualization, interactive HTML reports,
 cross-trait analysis, fine-mapping helpers, a thin **pipeline runner** Shiny app
 (`runLazyGasRunner()`), and a **phenotype explorer** Shiny app (`runLazyGasExplorer()`;
 GWAS / locus plots plus optional local LLM support).
@@ -53,6 +54,7 @@ devtools::load_all("/path/to/lazyGas")
 |---------|----------|
 | `shiny` | `runLazyGasRunner()` pipeline UI; `runLazyGasExplorer()` phenotype explorer |
 | `base64enc` | Static Manhattan PNGs in HTML reports / explorer (`what = "scan_png"` style) |
+| `rrBLUP` | Optional engine in `compareAssoc()` (P3D / EMMAX-style lead retests) |
 | `DBI`, `RSQLite` | Companion store `lazygas_store = "sqlite"` |
 | `processx` | Background Ollama server from R |
 | `httr2`, `curl` | Local LLM HTTP calls |
@@ -251,12 +253,47 @@ lg <- runLazyGas(
 )
 ```
 
+### Companion groups tables (v0.11.2+)
+
+`recalc/groups` parquet files can differ in width across phenotypes (empty
+stubs vs full grouping tables). From **0.11.2**, `lazyData(..., dataset =
+"groups")` and `makeInteractiveSummary()` no longer assign
+`meta$recalc_groups_col_names` when the length does not match `ncol(df)`, so
+HTML export does not abort on heterogeneous companions. Empty groups writes
+use the full six-column schema; meta colnames are not shrunk by narrower
+writes. See `inst/News.md` / `inst/NEWS.md`.
+
+### Lead sensitivity comparison (`compareAssoc`, v0.11.1+)
+
+After peak calling (and preferably `recalcAssoc()`), retest **peak lead
+markers only** with alternative single-marker engines and compare them to the
+primary scan (including external results brought in with `assignPvalues()`,
+e.g. GEMMA):
+
+```R
+cmp <- compareAssoc(
+  object = lg,
+  methods = c("glm", "mlm", "rrBLUP"),  # rrBLUP skipped with a warning if not installed
+  source = "recalc",
+  store = TRUE
+)
+# cmp has P_primary / P_glm / P_mlm / P_rrBLUP (and Coef_* / negLog10P_*)
+```
+
+- Genome-wide kinship is computed once and shared by `mlm` (gaston LMM) and
+  `rrBLUP` (P3D-style scores).
+- Conditional / multi-locus structure stays in `recalcAssoc()` /
+  `conditionalAssoc()`; FarmCPU / BLINK / MLMM are out of scope here.
+- Stored tables: companion `compare/`; retrieve with
+  `lazyData(lg, dataset = "compare", pheno = "Trait1")`.
+
 ### Extract results
 
 ```R
 scan <- lazyData(object = lg, dataset = "scan", pheno = "Trait1")
 peakcall <- lazyData(object = lg, dataset = "peakcall", pheno = "Trait1")
 recalc <- lazyData(object = lg, dataset = "recalc", pheno = "Trait1")
+cmp <- lazyData(object = lg, dataset = "compare", pheno = "Trait1")
 ```
 
 `haploPlot()` titles include peak `-log10P` and `Coef.add` (original units for
